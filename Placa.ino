@@ -333,6 +333,85 @@ void atualizaBateria() {
   }
   faixaAnterior = faixa;
 #endif
+  atualizaCarga();                      // carregando, carga completa, na tomada ou na bateria
+}
+
+/**
+ * Estado de carga, chamado depois de cada leitura da bateria (a cada 30 s) e quando a energia
+ * externa muda. Sem energia externa: na bateria. Com ela, a cada CARGA_JANELA_MIN compara a tensão:
+ * subiu pelo menos CARGA_SUBIDA_MV = carregando; estável acima de CARGA_CHEIA_MV = carga completa;
+ * senão, na tomada. 'Carregando' continua enquanto a tensão não cair (no fim da carga ela quase não
+ * sobe). Precisa da bateria e da placa UPS ativas; sem elas, fica desconhecido e não aparece.
+ */
+void atualizaCarga() {
+  if (!bateriaAtiva || !energiaAtiva || PIN_ENERGIA < 0 || bateriaV <= 0) {
+    cargaEstado = CARGA_DESCONHECIDA;
+    cargaRefMs = 0;
+    cargaTemDif = false;
+    return;
+  }
+  uint8_t novo = cargaEstado;
+  unsigned long ms = millis();
+  if (!energiaExterna) {
+    novo = CARGA_BATERIA;
+    cargaRefMs = 0;
+    cargaTemDif = false;
+  } else if (cargaRefMs == 0) {         // energia externa agora: começa a janela
+    cargaRefV = bateriaV;
+    cargaRefMs = ms ? ms : 1;
+    cargaTemDif = false;
+    novo = CARGA_TOMADA;
+  } else if (ms - cargaRefMs >= (unsigned long)CARGA_JANELA_MIN * 60000UL) {
+    cargaDifMv = (int16_t)lroundf((bateriaV - cargaRefV) * 1000.0f);
+    cargaTemDif = true;
+    bool cheia = bateriaV * 1000.0f >= CARGA_CHEIA_MV;
+    if (cargaDifMv >= CARGA_SUBIDA_MV) novo = CARGA_CARREGANDO;
+    else if (cheia && cargaDifMv > -CARGA_SUBIDA_MV) novo = CARGA_COMPLETA;
+    else if (cargaEstado == CARGA_CARREGANDO && cargaDifMv > -CARGA_SUBIDA_MV) novo = CARGA_CARREGANDO;
+    else if (cargaEstado == CARGA_COMPLETA && cargaDifMv > -CARGA_SUBIDA_MV &&
+             bateriaV * 1000.0f >= CARGA_CHEIA_MV - CARGA_SUBIDA_MV) novo = CARGA_COMPLETA;   // folga: não fica indo e voltando perto do limite
+    else novo = CARGA_TOMADA;
+    cargaRefV = bateriaV;
+    cargaRefMs = ms ? ms : 1;
+  }
+  if (novo != cargaEstado) {
+    cargaEstado = novo;
+    if (novo == CARGA_CARREGANDO || novo == CARGA_COMPLETA)   // energia caiu/voltou já têm o seu evento
+      logEvento(String(F("Bateria: ")) + cargaNome(novo) + F(" (") + String(bateriaPct) + F("%, ") + String(bateriaV, 2) + F(" V)"));
+  }
+}
+
+/** Nome do estado de carga, em minúsculas (usado no resumo do menu, no registro e no painel). */
+const __FlashStringHelper* cargaNome(uint8_t e) {
+  switch (e) {
+    case CARGA_BATERIA:    return F("na bateria");
+    case CARGA_TOMADA:     return F("na tomada");
+    case CARGA_CARREGANDO: return F("carregando");
+    case CARGA_COMPLETA:   return F("carga completa");
+    default:               return F("");
+  }
+}
+
+/** Texto pequeno da linha Carregamento: como a tensão mudou na última janela. */
+String cargaTendencia() {
+  if (cargaEstado == CARGA_BATERIA) return F("sem energia externa");
+  if (cargaEstado < CARGA_TOMADA) return "";
+  if (!cargaTemDif) return String(F("medindo a tensão (")) + String(CARGA_JANELA_MIN) + F(" min)");
+  String janela = String(F(" V em ")) + String(CARGA_JANELA_MIN) + F(" min");
+  if (cargaDifMv >= CARGA_SUBIDA_MV) return String(F("subindo +")) + String(cargaDifMv / 1000.0f, 2) + janela;
+  if (cargaDifMv <= -CARGA_SUBIDA_MV) return String(F("caindo ")) + String(cargaDifMv / 1000.0f, 2) + janela;
+  return String(F("estável em ")) + String(bateriaV, 2) + F(" V");
+}
+
+/** Etiqueta colorida do estado de carga para as páginas (classe .est da /config). */
+String cargaEtiqueta() {
+  switch (cargaEstado) {
+    case CARGA_CARREGANDO: return F("<span class=\"est c\">⚡ Carregando</span>");
+    case CARGA_COMPLETA:   return F("<span class=\"est f\">✅ Carga completa</span>");
+    case CARGA_TOMADA:     return F("<span class=\"est t\">🔌 Na tomada</span>");
+    case CARGA_BATERIA:    return F("<span class=\"est b\">🔋 Na bateria</span>");
+    default:               return "";
+  }
 }
 
 /** Texto descritivo da faixa de tensão da bateria (mostrado na seção Bateria e energia). */
@@ -384,6 +463,8 @@ void atualizaEnergia(unsigned long ms) {
     energiaExterna = presente;
     Serial.println(presente ? F("Energia externa conectada (5 V)") : F("Sem energia externa: rodando na bateria"));
     logEvento(presente ? F("Energia: voltou a energia externa") : F("Energia: caiu, rodando na bateria"));
+    cargaRefMs = 0;                     // recomeça a janela do estado de carga
+    atualizaCarga();
   }
 }
 

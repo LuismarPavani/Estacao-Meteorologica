@@ -362,7 +362,13 @@ void paginaJson() {
   j += F(",\"brilhoNoite\":");
   j += noiteAgora() ? F("true") : F("false");
   j += F(",\"bateria\":");
-  if (bateriaAtiva) j += F("{\"v\":") + String(bateriaV, 2) + F(",\"pct\":") + String(bateriaPct) + F("}");
+  if (bateriaAtiva) {
+    static const char CARGA_COD[] PROGMEM = "?btcf";   // estado de carga: ? desconhecido, b bateria, t tomada, c carregando, f completa
+    j += F("{\"v\":") + String(bateriaV, 2) + F(",\"pct\":") + String(bateriaPct);
+    j += F(",\"carga\":\"");
+    j += (char)pgm_read_byte(&CARGA_COD[cargaEstado < 5 ? cargaEstado : 0]);
+    j += F("\"}");
+  }
   else j += F("null");
   j += F(",\"energia\":");                 // true = energia externa (5 V) conectada; false = bateria; null = sem sensor
   if (energiaAtiva && PIN_ENERGIA >= 0) j += energiaExterna ? F("true") : F("false");

@@ -29,13 +29,16 @@ String iconeSinal(int pct) {
 }
 
 /** SVG do ícone de bateria estilo celular; a cor muda conforme a carga. */
-String iconeBateria(int pct) {
+String iconeBateria(int pct, bool raio) {
   const char* cor = pct <= BAT_CRITICA_PCT ? "#ef5350" : (pct <= BAT_AVISO_PCT ? "#ffb74d" : "#66bb6a");
   int w = (22 * pct) / 100;
   String s = F("<svg width=\"34\" height=\"16\" viewBox=\"0 0 34 16\" style=\"vertical-align:middle\">"
              "<rect x=\"1\" y=\"1\" width=\"28\" height=\"14\" rx=\"3.5\" fill=\"none\" stroke=\"#ffffffcc\" stroke-width=\"2\"/>"
-             "<rect x=\"4\" y=\"4\" width=\"") + String(w) + F("\" height=\"8\" rx=\"1.5\" fill=\"") + cor + F("\"/>"
-             "<rect x=\"30\" y=\"5\" width=\"3\" height=\"6\" rx=\"1.2\" fill=\"#ffffffcc\"/></svg>");
+             "<rect x=\"4\" y=\"4\" width=\"") + String(w) + F("\" height=\"8\" rx=\"1.5\" fill=\"") + cor + '"';
+  if (raio) s += F(" class=\"anima\"");                 // carregando: o nível pisca devagar
+  s += F("/>");
+  if (raio) s += F("<path d=\"M16.5 2.5 11.5 9h3.5l-1.5 4.5 5-6.5h-3.5z\" fill=\"#fff\" stroke=\"#0b182c\" stroke-width=\".8\"/>");
+  s += F("<rect x=\"30\" y=\"5\" width=\"3\" height=\"6\" rx=\"1.2\" fill=\"#ffffffcc\"/></svg>");
   return s;
 }
 
@@ -47,12 +50,17 @@ String tabelaBateria() {
     t += linhaInfo("Estado", F("Desativada (ative acima)"));
   } else {
     const char* estado = bateriaPct <= BAT_CRITICA_PCT ? "⚠️ Crítica" : (bateriaPct <= BAT_AVISO_PCT ? "⚠️ Baixa" : "✅ Normal");
-    t += linhaInfo("Carga", iconeBateria(bateriaPct) + F(" ") + String(bateriaPct) + F("%"));
+    if (cargaEstado != CARGA_DESCONHECIDA) t += linhaSub(F("Carregamento"), cargaTendencia(), cargaEtiqueta());
+    t += linhaInfo("Carga", iconeBateria(bateriaPct, cargaEstado == CARGA_CARREGANDO) + F(" ") + String(bateriaPct) + F("%"));
     t += linhaInfo("Tensão", String(bateriaV, 2) + F(" V"));
-    t += linhaInfo("Estado", estado);
+    t += linhaInfo("Nível", estado);
     t += linhaInfo("Situação", bateriaSituacao(bateriaV));
   }
-  t += F("</div><div class=\"note\">Estimativa pela tensão lida no A0. Ajuste BAT_CALIB no código comparando com um multímetro.</div>");
+  t += F("</div><div class=\"note\">Estimativa pela tensão lida no A0. Ajuste BAT_CALIB no código comparando com um multímetro.");
+  if (bateriaAtiva && cargaEstado != CARGA_DESCONHECIDA)
+    t += String(F(" \"Carregando\" e \"Carga completa\" vêm da energia externa (placa UPS) e de como a tensão mudou nos últimos ")) +
+         String(CARGA_JANELA_MIN) + F(" min.");
+  t += F("</div>");
   return t;
 }
 
@@ -366,7 +374,8 @@ String secaoResumo(uint8_t k) {
   }
   if (id.equals(F("bateria"))) {
     String s = bateriaAtiva ? String(bateriaPct) + F("% · ") + String(bateriaV, 2) + F(" V") : String(F("bateria desativada"));
-    if (energiaAtiva && PIN_ENERGIA >= 0) s += energiaExterna ? F(" · na tomada") : F(" · na bateria");
+    if (bateriaAtiva && cargaEstado != CARGA_DESCONHECIDA) s += String(F(" · ")) + cargaNome(cargaEstado);   // carregando, carga completa...
+    else if (energiaAtiva && PIN_ENERGIA >= 0) s += energiaExterna ? F(" · na tomada") : F(" · na bateria");
     return s;
   }
   if (id.equals(F("painel"))) {

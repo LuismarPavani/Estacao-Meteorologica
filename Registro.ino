@@ -57,7 +57,7 @@ char logNivel(const char* txt) {
   if (strstr_P(txt, PSTR("falha")) || strstr_P(txt, PSTR("caiu")) || strstr_P(txt, PSTR("errada")) ||
       strstr_P(txt, PSTR("Recusado")) || strstr_P(txt, PSTR("crítica"))) return 'E';
   if (strstr_P(txt, PSTR("voltou")) || strstr_P(txt, PSTR("Login na")) || strstr_P(txt, PSTR("Ajuste:")) ||
-      strstr_P(txt, PSTR("normal"))) return 'O';
+      strstr_P(txt, PSTR("normal")) || strstr_P(txt, PSTR("carga completa"))) return 'O';
   return 'I';
 }
 

@@ -113,7 +113,7 @@ const int SDC_PIN = DISPLAY_SCL;
 // ==========================================================================================
 
 // ---- Identificação ------------------------------------------------------------------------
-#define FIRMWARE_VERSAO "3.11.1"           // enviado ao painel no campo "firmware"
+#define FIRMWARE_VERSAO "3.12.0"           // enviado ao painel no campo "firmware"
 #define HOSTNAME "EstacaoMeteorologica-"   // nome na rede e na porta OTA: este prefixo + ID do chip (ex.: EstacaoMeteorologica-a1b2c3). Só letras, números e hífen; até 26 caracteres
 
 // ---- Hora da internet (NTP): até 3 servidores, usados na ordem se um não responder --------
@@ -182,6 +182,11 @@ const float BAT_CALIB = 0.99947619f;    // medido com multímetro (tensão real 
 const int   BAT_AMOSTRAS = 16;
 #define BAT_AVISO_PCT   20              // abaixo disso: aviso de bateria baixa
 #define BAT_CRITICA_PCT 10              // abaixo disso: aviso crítico
+// Estado de carga (precisa da bateria e da placa UPS ativas): com energia externa, compara a tensão a
+// cada CARGA_JANELA_MIN. Subiu = carregando; estável acima de CARGA_CHEIA_MV = carga completa.
+#define CARGA_JANELA_MIN 5              // janela da tendência, em minutos
+#define CARGA_SUBIDA_MV  20             // variação mínima na janela para contar como subindo (ou caindo), em mV
+#define CARGA_CHEIA_MV   4150           // com energia externa e estável acima disso: carga completa, em mV
 
 // ---- Energia externa (placa UPS): o pino lê, por um divisor de tensão, se há 5 V na ENTRADA da placa 
 // Ligação: entrada de 5 V da UPS (IN+, do carregador/USB) -> resistor 10 kΩ -> PIN_ENERGIA, e PIN_ENERGIA -> resistor 20 kΩ -> GND.

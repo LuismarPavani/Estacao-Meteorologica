@@ -423,7 +423,19 @@ void desenhaTelaWiFi(OLEDDisplay *display, OLEDDisplayUiState* /*state*/, int16_
   } else {
     display->drawString(x, y, F("Bateria: desativada"));
   }
-  if (energiaAtiva && PIN_ENERGIA >= 0) desenhaIconeTomada(display, x + 112, y, energiaExterna);   // tomada: energia externa conectada ou não
+  if (energiaAtiva && PIN_ENERGIA >= 0) {
+    if (cargaEstado == CARGA_CARREGANDO) {
+      desenhaIconeRaio(display, x + 114, y);                        // carregando: raio no lugar da tomada
+    } else {
+      desenhaIconeTomada(display, x + 112, y, energiaExterna);       // tomada: energia externa conectada ou não
+      if (cargaEstado == CARGA_COMPLETA) {                           // carga completa: ✓ à esquerda da tomada
+        display->drawLine(x + 102, y + 5, x + 104, y + 7);
+        display->drawLine(x + 104, y + 7, x + 109, y + 2);
+        display->drawLine(x + 102, y + 6, x + 104, y + 8);
+        display->drawLine(x + 104, y + 8, x + 109, y + 3);
+      }
+    }
+  }
 
   // Linha 2: potência do sinal (ícone + dBm + %)
   if (WiFi.status() == WL_CONNECTED) {
@@ -732,6 +744,12 @@ void desenhaIconeTomada(OLEDDisplay *display, int x, int y, bool ligada) {
   else display->drawRect(x + 1, y + 3, 10, 4);          // corpo vazio
   display->fillRect(x + 5, y + 7, 2, 3);        // cabo
   if (!ligada) display->drawLine(x, y + 9, x + 11, y);  // risco: sem energia
+}
+
+/** Raio cheio (8x11 px) do OLED: bateria carregando (no lugar da tomada, na tela WiFi/bateria). */
+void desenhaIconeRaio(OLEDDisplay *display, int x, int y) {
+  display->fillTriangle(x + 5, y, x, y + 6, x + 5, y + 6);          // metade de cima
+  display->fillTriangle(x + 3, y + 5, x + 8, y + 5, x + 2, y + 11); // metade de baixo
 }
 
 /** Converte o sinal em dBm para qualidade de 0 a 100%. */

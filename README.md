@@ -4,7 +4,7 @@ Estação meteorológica doméstica com **ESP8266**, display **OLED**, sensor de
 
 ![Plataforma](https://img.shields.io/badge/plataforma-ESP8266-blue)
 ![IDE](https://img.shields.io/badge/IDE-Arduino-00979D)
-![Versão](https://img.shields.io/badge/firmware-3.11.1-success)
+![Versão](https://img.shields.io/badge/firmware-3.12.0-success)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-lightgrey)
 
 > Projeto baseado no exemplo **WeatherStation** da biblioteca [ThingPulse ESP8266 Weather Station](https://github.com/ThingPulse/esp8266-weather-station) (MIT), bastante ampliado.
@@ -56,7 +56,7 @@ Estação meteorológica doméstica com **ESP8266**, display **OLED**, sensor de
 - **Tempo de cada tela** configurável na página (5 a 30 s, de 5 em 5).
 - **Tempo de tela ligada** (sempre ligada, 1, 5, 10, 15, 30 ou 60 min): depois desse tempo a tela apaga sozinha para economizar bateria. Um clique no botão acende; no horário agendado como desligado, o clique acende a tela por 10 s.
 - **Brilho da tela** ajustável (5% a 100%) e **brilho noturno**: à noite a tela pode apagar ou ficar acesa com brilho menor; quando acesa à noite, usa sempre o brilho noturno.
-- **Placa UPS (nobreak)**: sensor opcional de **energia externa**. Um ícone de tomada, no OLED e na página, mostra se o ESP está ligado na tomada (5 V) ou rodando na bateria.
+- **Placa UPS (nobreak)**: sensor opcional de **energia externa**. Um ícone de tomada, no OLED e na página, mostra se o ESP está ligado na tomada (5 V) ou rodando na bateria. Com a bateria ativada, mostra também se ela está **carregando** ou com a **carga completa**.
 - **Página web responsiva** (celular e computador): clima, cartões, bússola de vento, anel de umidade, previsão, gráfico com eixos e seleção de ponto, ícones de configurações, tela, brilho, sinal WiFi e bateria.
 - Tema escuro, sem dependência de internet para exibir a página (tudo embutido no ESP).
 
@@ -141,7 +141,7 @@ SSID: MinhaRede          3. nome da rede
 IP: 192.168.0.50         4. IP (use no navegador)
 ```
 
-Com a placa UPS ativada, a **tomada** aparece no canto direito da linha da bateria: **cheia** = energia externa conectada; **só contorno e riscada** = sem energia externa (rodando na bateria).
+Com a placa UPS ativada, a **tomada** aparece no canto direito da linha da bateria: **cheia** = energia externa conectada; **só contorno e riscada** = sem energia externa (rodando na bateria). Com a bateria também ativada, um **raio** fica no lugar da tomada enquanto a bateria **carrega**, e um **✓** aparece ao lado da tomada com a **carga completa** (veja [Estado de carga](#estado-de-carga)). A barra de baixo das outras telas não muda.
 
 O ícone de sinal tem 4 barras: 75% ou mais enche as 4, 50% as 3, 25% as 2 e qualquer sinal acende 1. Sem WiFi, as barras ficam vazias e aparece "sem WiFi".
 
@@ -151,9 +151,9 @@ O ícone de sinal tem 4 barras: 75% ou mais enche as 4, 50% as 3, 25% as 2 e qua
 
 Abra `http://IP-DO-ESP/` (o IP aparece na tela 6 do OLED).
 
-**Barra superior:** engrenagem (abre a `/config`), botão de **ligar/apagar a tela** (com risca vermelha quando apagada), **brilho da tela** (sol com o percentual que vale agora; amarelo = brilho de dia, lilás = brilho noturno, esmaecido com a tela apagada), **sinal de WiFi** (4 barras, com dBm e % ao passar o mouse), **tomada** (verde = energia externa conectada; riscada = rodando na bateria; só se o sensor estiver ativado) e **bateria** (ícone com percentual, só se ativada). Com energia externa conectada, o aviso de bateria baixa não aparece.
+**Barra superior:** engrenagem (abre a `/config`), botão de **ligar/apagar a tela** (com risca vermelha quando apagada), **brilho da tela** (sol com o percentual que vale agora; amarelo = brilho de dia, lilás = brilho noturno, esmaecido com a tela apagada), **sinal de WiFi** (4 barras, com dBm e % ao passar o mouse), **tomada** (verde = energia externa conectada; riscada = rodando na bateria; só se o sensor estiver ativado) e **bateria** (ícone com percentual, só se ativada; com um raio e o nível piscando devagar enquanto carrega, e o estado de carga ao passar o mouse). Com energia externa conectada, o aviso de bateria baixa não aparece.
 
-**Avisos:** faixa amarela de bateria baixa (≤ 20%), vermelha de bateria crítica (≤ 10%) e aviso quando não for possível obter o clima.
+**Avisos:** faixa amarela de bateria baixa (≤ 20%), vermelha de bateria crítica (≤ 10%), faixa do estado de carga ("⚡ Carregando", "✅ Bateria carregada" ou "🔋 Na bateria", com a bateria e a placa UPS ativas; os avisos de bateria baixa e crítica têm prioridade) e aviso quando não for possível obter o clima.
 
 **Conteúdo:** clima atual com a mínima e a máxima das próximas 24 h, umidade, pressão, vento (com bússola), visibilidade, nuvens, nascer e pôr do sol, sensação térmica, chuva prevista nas 24 h, Lua (fase, iluminação, nascer e pôr), clima interno (com anel de umidade), previsão dos próximos dias e **histórico interno** com eixos (temperatura à esquerda, umidade à direita), horários e leitura exata do ponto ao passar o mouse ou arrastar o dedo.
 
@@ -353,7 +353,7 @@ A página segue o estilo dos **Ajustes do iPhone**. Ela abre num **menu** com um
 | **Cidade e clima** | Estado do clima e coordenadas, chave da API, **busca da cidade pelo nome**, latitude e longitude, ID da cidade (opcional) e idioma (7 opções) |
 | **Display** | Tela ligada, brilho de agora, **telas do display**, **horário automático**, tempo de cada tela, apagar sozinha após, **brilho** de dia e de noite, quando a noite começa (horário automático ou pôr do sol) e o que fazer no horário de apagar |
 | **Data e hora** | Hora atual, **fuso horário** (34 opções), horário de verão e os servidores NTP |
-| **Bateria e energia** | Bateria no A0 e placa UPS (por dispositivo); estado: alimentação, carga, tensão e situação |
+| **Bateria e energia** | Bateria no A0 e placa UPS (por dispositivo); estado: alimentação, carregamento, carga, tensão, nível e situação |
 | **Painel web** | Último envio, envio automático, cidade enviada, **Enviar dados agora** e os dados do painel (ID do dispositivo, URL da API e `DEVICE_KEY`) |
 | **WiFi** | Dados da conexão com ícone de sinal, abrir o portal de configuração e apagar a rede salva |
 | **LED de status** | Piscar para indicar o estado e seguir o horário da tela |
@@ -387,8 +387,8 @@ Em `/config` → **Registro** aparecem os últimos eventos da estação, com a h
 +00:00:00  INFO   Ligado (v3.9.0): Software/System restart
 ```
 
-- Entram só os **eventos**: ligar (com o motivo do reinício), WiFi conectado, caiu ou voltou, clima atualizado ou com falha, envio ao painel (código HTTP e tempo), energia externa caiu ou voltou, bateria baixa, crítica ou normal de novo, falha e volta do sensor, login certo ou errado (com o IP), ajustes salvos ou recusados, tela ligada ou apagada pela página e OTA. O monitor serial pela USB continua com todas as mensagens.
-- Cada evento tem uma etiqueta colorida: **OK** (verde: envio com HTTP 2xx, algo que voltou, login, ajuste salvo), **INFO** (cinza), **AVISO** (amarelo: bateria baixa, rodando na bateria, falta a chave ou a cidade, reinício depois de travar) e **ERRO** (vermelho: falhas, WiFi caiu, senha errada, ajuste recusado, bateria crítica). A lista fica numa caixa no estilo console, com rolagem própria.
+- Entram só os **eventos**: ligar (com o motivo do reinício), WiFi conectado, caiu ou voltou, clima atualizado ou com falha, envio ao painel (código HTTP e tempo), energia externa caiu ou voltou, bateria baixa, crítica ou normal de novo, bateria carregando ou com carga completa, falha e volta do sensor, login certo ou errado (com o IP), ajustes salvos ou recusados, tela ligada ou apagada pela página e OTA. O monitor serial pela USB continua com todas as mensagens.
+- Cada evento tem uma etiqueta colorida: **OK** (verde: envio com HTTP 2xx, algo que voltou, login, ajuste salvo, carga completa), **INFO** (cinza), **AVISO** (amarelo: bateria baixa, rodando na bateria, falta a chave ou a cidade, reinício depois de travar) e **ERRO** (vermelho: falhas, WiFi caiu, senha errada, ajuste recusado, bateria crítica). A lista fica numa caixa no estilo console, com rolagem própria.
 - Antes de a hora da internet chegar, a hora aparece como tempo desde que ligou (`+00:00:04`).
 - A página se atualiza a cada 2 s. **Pausar** congela a lista, **Baixar .txt** salva o que está na tela e **Limpar** apaga o registro.
 - Fica na RAM: com `LOG_BYTES 1024` (padrão) cabem 21 eventos, e os mais antigos saem quando enche. Ao reiniciar, começa vazio. `LOG_BYTES 2048` guarda 42 eventos, mas tira mais 1 KB do heap livre (confira a memória em Sistema; o HTTPS precisa de 12,5 KB livres).
@@ -435,6 +435,19 @@ const float BAT_CALIB  = 0.99947619f;   // tensão do multímetro ÷ tensão lid
 Os pontos ficam no vetor `V[]`/`P[]` da função `bateriaPercentual()`. Os avisos usam `BAT_AVISO_PCT` (20%) e `BAT_CRITICA_PCT` (10%).
 
 O percentual é uma **estimativa pela tensão**: cai sob carga e varia com a temperatura e o desgaste da célula. A seção Bateria e energia também mostra a **situação** por faixa de tensão (de "Totalmente carregada" a "Descarga profunda").
+
+### Estado de carga
+
+Com a **bateria** e a **placa UPS** ativas, o ESP mostra se a bateria está carregando. Não há fio do carregador (TP4056) ligado ao ESP: o estado vem da energia externa e de como a tensão mudou na última janela de `CARGA_JANELA_MIN` (5 min).
+
+| Estado | Quando |
+|---|---|
+| 🔋 **Na bateria** | sem energia externa |
+| 🔌 **Na tomada** | com energia externa, tensão estável abaixo de `CARGA_CHEIA_MV` (4,15 V), ou ainda nos primeiros 5 min |
+| ⚡ **Carregando** | com energia externa, a tensão subiu pelo menos `CARGA_SUBIDA_MV` (20 mV) na janela. Continua "carregando" enquanto a tensão não cair, porque no fim da carga ela quase não sobe |
+| ✅ **Carga completa** | com energia externa, tensão estável a partir de 4,15 V |
+
+Ele aparece no OLED (tela WiFi e bateria), na página principal (ícone e faixa de aviso), em `/config` → Bateria e energia (linha **Carregamento**, com a variação da tensão, por exemplo "subindo +0.03 V em 5 min"), no resumo do menu, no `/json` (`"carga"`: `b`, `t`, `c`, `f` ou `?`), no envio ao painel (`charge_state`) e no registro ("Bateria: carregando" e "Bateria: carga completa"). A janela recomeça sempre que a energia externa cai ou volta. Como a tensão passa por uma média móvel, o "carregando" leva alguns minutos para aparecer depois de ligar na tomada.
 
 > Com o OLED aceso e o WiFi sempre ligado, o ESP8266 consome algo como 80 a 150 mA. Uma 18650 dura em torno de um dia. Para longa duração seria necessário *deep sleep*, o que desliga a página web e o display.
 
@@ -496,7 +509,7 @@ O ESP envia uma leitura por `POST` a cada 15 min, e também ao clicar em **Envia
 | Sucesso | HTTP `2xx` (o painel de referência responde `200`) |
 | Falha | o ESP tenta de novo em 2 min e mostra o erro na `/config` |
 
-**Corpo (JSON), 22 campos**
+**Corpo (JSON), 23 campos**
 
 | # | Campo | Tipo | Aceita `null` | Descrição |
 |---|---|---|---|---|
@@ -522,10 +535,11 @@ O ESP envia uma leitura por `POST` a cada 15 min, e também ao clicar em **Envia
 | 20 | `rssi_pct` | inteiro | não | qualidade do sinal, de 0 a 100% |
 | 21 | `lat` | número | **sim** | latitude da cidade, 4 casas (`null` até a estação conhecer as coordenadas) |
 | 22 | `lon` | número | **sim** | longitude da cidade, 4 casas |
+| 23 | `charge_state` | texto | **sim** | estado de carga (3.12.0+): `"battery"` na bateria, `"plugged"` na tomada, `"charging"` carregando, `"full"` carga completa; `null` sem a bateria ou a placa UPS ativas. No JSON vai logo depois de `external_power` |
 
 Sem `city_id` (cidade escolhida pela busca ou por latitude/longitude), o painel identifica a cidade pelas coordenadas. Com elas, o painel também consulta o clima por latitude/longitude.
 
-O horário **não vai no corpo**: o servidor deve registrar a hora em que recebe. O servidor deve aceitar os campos de 12 a 22 como **opcionais**, para continuar recebendo de ESPs com firmware antigo. O corpo tem cerca de 400 bytes. O ESP envia mesmo com o sensor sem leitura (com `sensor_ok: false`), para o painel poder alertar o defeito.
+O horário **não vai no corpo**: o servidor deve registrar a hora em que recebe. O servidor deve aceitar os campos de 12 a 23 como **opcionais**, para continuar recebendo de ESPs com firmware antigo. O corpo tem cerca de 400 bytes. O ESP envia mesmo com o sensor sem leitura (com `sensor_ok: false`), para o painel poder alertar o defeito.
 
 **Exemplo**
 
@@ -533,7 +547,7 @@ O horário **não vai no corpo**: o servidor deve registrar a hora em que recebe
 curl -X POST "https://SEU-APP.vercel.app/api/readings" \
   -H "Content-Type: application/json" \
   -H "x-device-key: SUA_DEVICE_KEY" \
-  -d '{"device_id":"esp8266-sala","temperature":24.5,"humidity":61.3,"city_id":3448439,"city_name":"São Paulo","ip":"192.168.0.50","rssi":-62,"firmware":"3.4","battery_active":true,"battery":83,"battery_voltage":4.02,"external_power":false,"sensor_ok":true,"uptime_s":86400,"reset_reason":"Power on","free_heap":24120,"chip_id":"A1B2C3","send_interval_s":900,"display_on":true,"rssi_pct":76,"lat":-23.5475,"lon":-46.6361}'
+  -d '{"device_id":"esp8266-sala","temperature":24.5,"humidity":61.3,"city_id":3448439,"city_name":"São Paulo","ip":"192.168.0.50","rssi":-62,"firmware":"3.4","battery_active":true,"battery":83,"battery_voltage":4.02,"external_power":false,"charge_state":"battery","sensor_ok":true,"uptime_s":86400,"reset_reason":"Power on","free_heap":24120,"chip_id":"A1B2C3","send_interval_s":900,"display_on":true,"rssi_pct":76,"lat":-23.5475,"lon":-46.6361}'
 ```
 
 > O ESP usa **HTTPS sem validar o certificado** (`setInsecure()`), com buffer de 1024 bytes (`API_TLS_RX_BUF`). Se a conexão falhar por falta de memória, aumente esse valor ou veja a seção **Sistema**.
@@ -586,7 +600,7 @@ curl -X POST "https://SEU-APP.vercel.app/api/readings" \
   "display": true,
   "brilho": 100,
   "brilhoNoite": false,
-  "bateria": { "v": 3.92, "pct": 85 },
+  "bateria": { "v": 3.92, "pct": 85, "carga": "t" },
   "energia": true,
   "interno": { "temp": 25.3, "umid": 58.2 },
   "externo": {
@@ -644,6 +658,7 @@ Todas as senhas e constantes ajustáveis ficam no `EstacaoConfig.h`. Os `.ino` n
 | `BATERIA_ATIVA_PADRAO` | Padrão de fábrica da bateria (muda em `/config`) |
 | `BAT_FATOR`, `BAT_CALIB` | Divisor e calibração da bateria |
 | `BAT_AVISO_PCT`, `BAT_CRITICA_PCT` | Limites dos avisos de bateria |
+| `CARGA_JANELA_MIN`, `CARGA_SUBIDA_MV`, `CARGA_CHEIA_MV` | Estado de carga: janela da tendência (5 min), subida mínima (20 mV) e tensão de carga completa (4150 mV) |
 | `TZ`, `DST_MN` | Fuso e horário de verão padrão (mudam em `/config`) |
 | `UPDATE_INTERVAL_MS` | Intervalo do clima (15 min) |
 | `PAINEL_INTERVAL_MS`, `PAINEL_RETRY_MS` | Intervalo do envio ao painel e nova tentativa |
@@ -812,6 +827,7 @@ EstacaoMeteorologica/
 | **3.10.0** | Seção **Sistema** reorganizada em 4 grupos (Funcionamento, Memória, Hardware, Software). Memória com **barras coloridas** (verde, amarelo, vermelho): programa usado, memória livre (em relação à do início do boot), maior bloco livre (em vezes o que o HTTPS precisa) e fragmentação. ✅/⚠️ no último reinício (⚠️ depois de travar), na hora, no sensor e na flash (chip e IDE numa linha, ⚠️ se forem diferentes). Coordenadas com link para o mapa, tempo ligado mais curto (`2 d 3 h`) e botão **Copiar diagnóstico** |
 | **3.11.0** | Seção **Sistema** se atualiza sozinha a cada 5 s enquanto está aberta (tempo ligado, hora, sensor e as 4 barras de memória), com **Pausar** e "Atualizado às ..."; busca só as linhas que mudam (rota `/sistema.json`, com login, ~1,5 KB) e para quando a aba fica em segundo plano |
 | **3.11.1** | Menu da `/config`: o resumo do WiFi mostra o sinal em % (`Luis_Gabi · sinal 96%`) no lugar do dBm; o dBm continua na seção WiFi |
+| **3.12.0** | **Estado de carga** da bateria (com a bateria e a placa UPS ativas): na bateria, na tomada, carregando ou carga completa, pela energia externa e pela variação da tensão em 5 min. Aparece no OLED (raio no lugar da tomada ao carregar, ✓ com a carga completa), na página principal (raio no ícone e faixa de aviso), em `/config` → Bateria e energia (linha Carregamento; "Estado" passou a "Nível"), no resumo do menu, no `/json` (`carga`), no registro e no envio ao painel (campo `charge_state`, ignorado por painéis antigos) |
 
 ---
 

@@ -19,7 +19,7 @@ String idDispositivo() {
 }
 
 /**
- * Monta o corpo JSON enviado à API do painel (22 campos: leitura, rede, cidade e coordenadas, bateria, energia
+ * Monta o corpo JSON enviado à API do painel (23 campos: leitura, rede, cidade e coordenadas, bateria, energia
  * externa e saúde do ESP). Todos os campos ficam aqui, fáceis de ajustar. O horário não vai no
  * corpo: o servidor registra a hora em que recebe.
  */
@@ -60,6 +60,14 @@ String montaPayloadApi() {
   j += F(",\"external_power\":");                 // true = energia externa (5 V); false = bateria; null = ESP sem o sensor
   if (energiaAtiva && PIN_ENERGIA >= 0) j += energiaExterna ? F("true") : F("false");
   else j += F("null");
+  j += F(",\"charge_state\":");                   // estado de carga (bateria + placa UPS); null = desconhecido
+  switch (cargaEstado) {
+    case CARGA_BATERIA:    j += F("\"battery\""); break;
+    case CARGA_TOMADA:     j += F("\"plugged\""); break;
+    case CARGA_CARREGANDO: j += F("\"charging\""); break;
+    case CARGA_COMPLETA:   j += F("\"full\""); break;
+    default:               j += F("null"); break;
+  }
   j += F(",\"sensor_ok\":");                      // false = a última leitura do sensor falhou (temperature/humidity repetem o último valor)
   j += sensorUltimaOk ? F("true") : F("false");
   j += F(",\"uptime_s\":") + String(millis() / 1000UL);

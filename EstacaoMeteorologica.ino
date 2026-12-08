@@ -130,6 +130,17 @@ See more at https://thingpulse.com
   #error "SENSOR_TIPO invalido: use 11, 12, 21 ou 22"
 #endif
 
+// Estado de carga: padrões para um EstacaoConfig.h antigo, sem as linhas CARGA_*
+#ifndef CARGA_JANELA_MIN
+  #define CARGA_JANELA_MIN 5
+#endif
+#ifndef CARGA_SUBIDA_MV
+  #define CARGA_SUBIDA_MV 20
+#endif
+#ifndef CARGA_CHEIA_MV
+  #define CARGA_CHEIA_MV 4150
+#endif
+
 // Registro de eventos: padrões para um EstacaoConfig.h antigo, sem as linhas LOG_*
 #ifndef LOG_WEB
   #define LOG_WEB 1
@@ -404,6 +415,18 @@ uint8_t ecoIntervaloMin = ECO_INTERVALO_PADRAO;   // envio ao painel na bateria,
 bool ecoDormindo = false;               // true = WiFi em light sleep agora
 unsigned long ecoAcordadoAte = 0;       // millis() até quando fica acordado (acesso à página, clique, envio, OTA)
 bool energiaExterna = false;            // true = há 5 V na entrada (energia externa); false = rodando na bateria
+
+// ---- Estado de carga (bateria + placa UPS): pela energia externa e pela tendência da tensão ----
+#define CARGA_DESCONHECIDA 0            // sem bateria ou sem a placa UPS ativas: não aparece
+#define CARGA_BATERIA      1            // sem energia externa
+#define CARGA_TOMADA       2            // energia externa, tensão estável abaixo de CARGA_CHEIA_MV (ou ainda medindo)
+#define CARGA_CARREGANDO   3            // energia externa, tensão subindo
+#define CARGA_COMPLETA     4            // energia externa, tensão estável acima de CARGA_CHEIA_MV
+uint8_t cargaEstado = CARGA_DESCONHECIDA;
+float cargaRefV = 0;                    // tensão no começo da janela
+unsigned long cargaRefMs = 0;           // millis() do começo da janela (0 = recomeçar)
+int16_t cargaDifMv = 0;                 // variação na última janela, em mV
+bool cargaTemDif = false;               // já fechou pelo menos uma janela com energia externa
 bool energiaUltima = false;             // última leitura bruta do pino (para o filtro)
 uint8_t energiaContagem = 0;            // quantas leituras iguais seguidas
 unsigned long nextEnergia = 0;          // próxima leitura do pino
@@ -624,7 +647,12 @@ void paginaSobre();
 
 // ---- SERVIDOR WEB: PÁGINA /config (SEÇÕES E TABELAS) ----------------------------------------
 String iconeSinal(int pct);
-String iconeBateria(int pct);
+String iconeBateria(int pct, bool raio);
+void atualizaCarga();
+const __FlashStringHelper* cargaNome(uint8_t e);
+String cargaTendencia();
+String cargaEtiqueta();
+void desenhaIconeRaio(OLEDDisplay *display, int x, int y);
 String tabelaBateria();
 String tabelaWiFi();
 void enviaTabelaSistema();
@@ -906,6 +934,10 @@ input.sw:checked{background:#66bb6a}input.sw:checked::after{left:23px}
 .res button{display:block;width:100%;text-align:left;background:#ffffff14;color:#fff;border:0;border-radius:9px;padding:.6em .7em;margin-top:6px;font:inherit;cursor:pointer}
 .msg{border-radius:12px;padding:11px 14px;margin:0 0 18px;background:#66bb6a33}.msg.err{background:#ffb74d33}
 .pe{text-align:center;color:#ffffff55;font-size:.75rem;margin-top:8px}
+.est{display:inline-flex;align-items:center;gap:6px;font-weight:600;padding:3px 10px;border-radius:999px;font-size:.85rem;white-space:nowrap}
+.est.c{background:#66bb6a26;color:#8fdc98}.est.f{background:#4fc3f726;color:#81d4fa}
+.est.t{background:#ffffff1a;color:#dfe7ee}.est.b{background:#ffb74d26;color:#ffcc80}
+@keyframes pisca{50%{opacity:.35}}.anima{animation:pisca 1.6s infinite}
 </style>)rawliteral";
 
 // ---- /config → Registro: lista de eventos que se atualiza sozinha (dados de /log.json) ------
@@ -1067,6 +1099,7 @@ a{color:#81d4fa}
 footer{text-align:center;margin:8px 0 24px}
 .ibtn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:12px;background:rgba(255,255,255,.1);border:0;color:#fff;cursor:pointer;padding:0;margin:0;text-decoration:none}
 .ibtn:hover{background:rgba(255,255,255,.18)}
+@keyframes pisca{50%{opacity:.35}}.anima{animation:pisca 1.6s infinite}
 </style></head><body><div class="wrap">
 
 <div id="top" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
@@ -1079,7 +1112,7 @@ footer{text-align:center;margin:8px 0 24px}
     <svg id="wf" width="26" height="18" viewBox="0 0 26 18"><title id="wft">WiFi</title><rect id="w1" x="0" y="12" width="5" height="6" rx="1" fill="#ffffff40"/><rect id="w2" x="7" y="8" width="5" height="10" rx="1" fill="#ffffff40"/><rect id="w3" x="14" y="4" width="5" height="14" rx="1" fill="#ffffff40"/><rect id="w4" x="21" y="0" width="5" height="18" rx="1" fill="#ffffff40"/></svg>
     <span id="pw" style="display:none;color:#a9c1cf" title="Energia"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v5M15 2v5"/><path d="M6 7h12v4a6 6 0 0 1-12 0z"/><path d="M12 17v5"/><path id="pwslash" d="M3 3l18 18" stroke="#ef5350" style="display:none"/></svg></span>
     <div id="bat" style="display:none;align-items:center;gap:6px">
-      <svg width="34" height="16" viewBox="0 0 34 16"><rect x="1" y="1" width="28" height="14" rx="3.5" fill="none" stroke="#ffffffcc" stroke-width="2"/><rect id="batn" x="4" y="4" width="0" height="8" rx="1.5" fill="#66bb6a"/><rect x="30" y="5" width="3" height="6" rx="1.2" fill="#ffffffcc"/></svg>
+      <svg width="34" height="16" viewBox="0 0 34 16"><rect x="1" y="1" width="28" height="14" rx="3.5" fill="none" stroke="#ffffffcc" stroke-width="2"/><rect id="batn" x="4" y="4" width="0" height="8" rx="1.5" fill="#66bb6a"/><path id="batr" d="M16.5 2.5 11.5 9h3.5l-1.5 4.5 5-6.5h-3.5z" fill="#fff" stroke="#0b182c" stroke-width=".8" style="display:none"/><rect x="30" y="5" width="3" height="6" rx="1.2" fill="#ffffffcc"/></svg>
       <span id="batp" style="font-size:.9rem;font-weight:500">--%</span>
     </div>
   </div>
@@ -1149,9 +1182,14 @@ async function load(){
     if(b){
       const p=b.pct,c=p<=10?'#ef5350':(p<=20?'#ffb74d':'#66bb6a'),av=$('bataviso');
       $('batn').setAttribute('width',Math.round(22*p/100));$('batn').setAttribute('fill',c);
-      $('batp').textContent=p+'%';$('bat').title=b.v+' V';
+      const cg=b.carga,NC={c:'carregando',f:'carga completa',t:'na tomada',b:'na bateria'};
+      $('batr').style.display=cg==='c'?'block':'none';$('batn').classList.toggle('anima',cg==='c');
+      $('batp').textContent=p+'%';$('bat').title=b.v+' V'+(NC[cg]?' · '+NC[cg]:'');
       if(p<=20&&en!==true){av.style.display='block';av.style.background=p<=10?'rgba(239,83,80,.25)':'rgba(255,183,77,.2)';
         av.textContent=p<=10?'⚠️ Bateria crítica ('+p+'%). A estação pode desligar a qualquer momento.':'⚠️ Bateria baixa ('+p+'%). Conecte ao carregador.';}
+      else if(cg==='c'){av.style.display='block';av.style.background='rgba(102,187,106,.18)';av.textContent='⚡ Carregando: '+p+'% ('+b.v+' V)';}
+      else if(cg==='f'){av.style.display='block';av.style.background='rgba(79,195,247,.16)';av.textContent='✅ Bateria carregada ('+p+'%).';}
+      else if(cg==='b'){av.style.display='block';av.style.background='rgba(255,183,77,.14)';av.textContent='🔋 Na bateria: '+p+'% ('+b.v+' V).';}
       else av.style.display='none';
     }else $('bataviso').style.display='none';
     $('slash').style.display=d.display?'none':'block';
