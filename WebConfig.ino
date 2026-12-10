@@ -350,6 +350,13 @@ String msgConfig(const String& r, bool& erro) {
   else if (r.equals(F("envio_ok"))) m = F("✅ Dados enviados ao painel.");
   else if (r.equals(F("envio_erro"))) m = String(F("⚠️ Falha no envio: ")) + htmlEsc(apiUltimoMsg);
   else if (r.equals(F("log_limpo"))) m = F("✅ Registro apagado.");
+  else if (r.equals(F("senha_ok"))) m = F("✅ Senha alterada. Este navegador continua conectado; os outros precisam entrar com a senha nova.");
+  else if (r.equals(F("senha_atual"))) m = F("⚠️ A senha atual não confere. Nada foi alterado.");
+  else if (r.equals(F("senha_curta"))) m = F("⚠️ A nova senha precisa ter de 8 a 32 caracteres (letra com acento conta como 2).");
+  else if (r.equals(F("senha_dif"))) m = F("⚠️ A nova senha e a repetição não são iguais.");
+  else if (r.equals(F("senha_igual"))) m = F("⚠️ A nova senha é igual à atual.");
+  else if (r.equals(F("senha_bloq"))) m = F("⚠️ Muitas tentativas erradas. Aguarde 1 minuto e tente de novo.");
+  else if (r.equals(F("fw_ok"))) m = F("✅ Firmware atualizado: agora na versão " FIRMWARE_VERSAO ". Os ajustes, a senha e o WiFi continuam.");
   erro = m.startsWith("⚠️");
   return m;
 }
@@ -398,7 +405,10 @@ String secaoResumo(uint8_t k) {
            tempoCurto((millis() - logUltimoMs) / 1000UL);
   }
 #endif
-  return F("v" FIRMWARE_VERSAO " · ligado há ") + tempoCurto(millis() / 1000UL);   // sistema
+  // sistema
+  if (!loginAtivo()) return F("v" FIRMWARE_VERSAO " · ⚠️ sem senha");
+  if (senhaPadraoEmUso()) return F("v" FIRMWARE_VERSAO " · ⚠️ senha padrão");
+  return F("v" FIRMWARE_VERSAO " · ligado há ") + tempoCurto(millis() / 1000UL);
 }
 
 /**
@@ -458,7 +468,13 @@ void cfgMenu(const String& r) {
   cfgCabecalho(F("Configurações"), F("/"), F("Início"), r);
   String h;
   h.reserve(2200);
-  h = F("<div class=\"grp\">");
+  if (senhaPadraoEmUso()) {             // como num roteador: avisa até a senha padrão ser trocada
+    h = F("<div class=\"msg err\">⚠️ <b>");
+    h += loginAtivo() ? F("A senha padrão ainda está em uso.</b> Quem conhecer a senha do código consegue entrar.")
+                      : F("A configuração está sem senha.</b> Qualquer pessoa na rede consegue mudar os ajustes.");
+    h += F(" <a href=\"/config?s=sistema&amp;a=seg\">Trocar agora ›</a></div>");
+  }
+  h += F("<div class=\"grp\">");
   for (uint8_t k = 0; k < SECOES_TOTAL; k++) {
     if (k == 3 || k == 6) h += F("</div><div class=\"grp\">");   // novo grupo
     h += F("<a class=\"it\" href=\"/config?s=") + String(FPSTR(SECOES[k].id)) + F("\">"
@@ -726,21 +742,103 @@ void cfgLed(const String& r) {
   cfgRodape(h);
 }
 
-// ---- /config: Sistema ---------------------------------------------------------------------
+// ---- /config: Sistema (3 abas) --------------------------------------------------------------
 
-/** Seção 'Sistema': informações do ESP8266, login (desconectar todos) e reset geral. */
+/**
+ * Seção 'Sistema' em 3 abas, cada uma uma página separada (fica pequena para a RAM):
+ * Informações (?s=sistema, o diagnóstico que se atualiza a cada 5 s), Segurança (&a=seg: senha e
+ * desconectar todos) e Manutenção (&a=man: atualizar e baixar o firmware, backup, reiniciar e reset geral).
+ */
 void cfgSistema(const String& r) {
+  String a = server.arg(F("a"));
+  uint8_t aba = a.equals(F("seg")) ? 1 : (a.equals(F("man")) ? 2 : 0);
   cfgCabecalho(F("Sistema"), F("/config"), F("Configurações"), r);
-  enviaTabelaSistema();
-  String h;
-  if (loginAtivo()) {
-    h += F("<div class=\"cap\">Login</div>"
-         "<form method=\"POST\" action=\"/sair-todos\" onsubmit=\"return confirm('Desconectar todos os navegadores? Todos vão precisar digitar a senha de novo.')\">"
-         "<button class=\"btn sec\" type=\"submit\">Desconectar todos os navegadores</button></form>"
-         "<div class=\"note\" style=\"margin-top:-8px\">Cada navegador fica conectado por ") + String(LOGIN_DIAS) + F(" dias. "
-         "Use se perdeu um celular ou entrou num computador de outra pessoa.</div>");
+  String h = F("<div class=\"abas\"><a href=\"/config?s=sistema\"");
+  h += aba == 0 ? F(" class=\"on\">") : F(">");
+  h += F("Informações</a><a href=\"/config?s=sistema&amp;a=seg\"");
+  h += aba == 1 ? F(" class=\"on\">") : F(">");
+  h += F("Segurança</a><a href=\"/config?s=sistema&amp;a=man\"");
+  h += aba == 2 ? F(" class=\"on\">") : F(">");
+  h += F("Manutenção</a></div>");
+  server.sendContent(h);
+  if (aba == 1) cfgSistemaSeg();
+  else if (aba == 2) cfgSistemaMan();
+  else enviaTabelaSistema();
+  h = "";
+  cfgRodape(h);
+}
+
+/** Aba Segurança: situação da senha, troca da senha e desconectar todos os navegadores. */
+void cfgSistemaSeg() {
+  String h = F("<div class=\"cap\">Senha da configuração</div><div class=\"grp\">");
+  if (senhaPropria) h += linhaInfo("Situação", F("<span class=\"est c\">🔒 Personalizada</span>"));
+  else if (loginAtivo()) h += linhaInfo("Situação", F("<span class=\"est b\">⚠️ Padrão do código</span>"));
+  else h += linhaInfo("Situação", F("<span class=\"est r\">⚠️ Sem senha</span>"));
+  if (senhaPropria && senhaQuando > 0) {
+    time_t t = senhaQuando;
+    struct tm* ti = localtime(&t);
+    char b[32];
+    snprintf(b, sizeof(b), "%02d/%02d/%04d às %02d:%02d", (uint8_t)ti->tm_mday, (uint8_t)(ti->tm_mon + 1), (uint16_t)(ti->tm_year + 1900),
+             (uint8_t)ti->tm_hour, (uint8_t)ti->tm_min);
+    h += linhaInfo("Alterada em", String(b));
   }
-  if (h.length()) server.sendContent(h);   // vazio encerraria a resposta (chunked)
+  h += F("</div><div class=\"cap\">Trocar a senha</div><form method=\"POST\" action=\"/senha\" id=\"fs\"><div class=\"grp\">"
+         "<input type=\"text\" name=\"u\" value=\"admin\" autocomplete=\"username\" style=\"display:none\">");   // ajuda o gerenciador de senhas
+  if (loginAtivo())
+    h += F("<div class=\"fld\"><label class=\"lb\" for=\"sa\">Senha atual</label>"
+           "<input class=\"pw\" type=\"password\" name=\"atual\" id=\"sa\" autocomplete=\"current-password\" required></div>");
+  h += F("<div class=\"fld\"><label class=\"lb\" for=\"sn\">Nova senha</label>"
+         "<input class=\"pw\" type=\"password\" name=\"nova\" id=\"sn\" minlength=\"8\" maxlength=\"32\" autocomplete=\"new-password\" required oninput=\"forca()\">"
+         "<div class=\"forca\" id=\"sf\"><i></i><i></i><i></i><i></i></div>"
+         "<div class=\"dica\" id=\"sd\">De 8 a 32 caracteres. Misture letras, números e símbolos.</div></div>"
+         "<div class=\"fld\"><label class=\"lb\" for=\"sr\">Repita a nova senha</label>"
+         "<input class=\"pw\" type=\"password\" name=\"nova2\" id=\"sr\" maxlength=\"32\" autocomplete=\"new-password\" required oninput=\"forca()\">"
+         "<div class=\"dica\" id=\"sq\"></div></div>"
+         "<label class=\"it\"><span class=\"tx\">Mostrar as senhas</span>"
+         "<input type=\"checkbox\" class=\"sw\" onchange=\"mostrarSenhas(this.checked)\"></label></div>"
+         "<button class=\"btn\" type=\"submit\" id=\"sb\" disabled>Salvar a nova senha</button></form>"
+         "<div class=\"note\" style=\"margin-top:-8px\">O ESP guarda só um código da senha (hash), nunca a senha. Este navegador continua "
+         "conectado; os outros precisam entrar com a senha nova. Esqueceu? O reset geral (aba Manutenção ou o botão segurado por 10 s) "
+         "volta para a senha padrão do código.</div>");
+  server.sendContent(h);
+  server.sendContent_P(SENHA_JS);
+  if (loginAtivo()) {
+    h = F("<div class=\"cap\">Navegadores conectados</div>"
+          "<form method=\"POST\" action=\"/sair-todos\" onsubmit=\"return confirm('Desconectar todos os navegadores? Todos vão precisar digitar a senha de novo.')\">"
+          "<button class=\"btn sec\" type=\"submit\">Desconectar todos os navegadores</button></form>"
+          "<div class=\"note\" style=\"margin-top:-8px\">Cada navegador fica conectado por ");
+    h += String(LOGIN_DIAS);
+    h += F(" dias. Use se perdeu um celular ou entrou num computador de outra pessoa.</div>");
+    server.sendContent(h);
+  }
+}
+
+/** Aba Manutenção: atualizar e baixar o firmware, backup, reiniciar e reset geral. */
+void cfgSistemaMan() {
+  uint32_t max = fwEspacoMax();
+  String h = F("<div class=\"cap\">Atualizar o firmware</div><div class=\"grp\">");
+  h += linhaInfo("Instalado", F(PLACA_NOME " · <b>" FIRMWARE_VERSAO "</b>"));
+  h += linhaSub(F("Espaço para atualizar"), F("tamanho máximo do arquivo"), fmtBytes(max));
+  h += F("</div>");
+  if (naBateria())
+    h += F("<div class=\"msg err\">🔋 O ESP está <b>na bateria</b>. A atualização funciona, mas se a bateria acabar no meio da "
+           "gravação será preciso regravar pela USB. Se puder, ligue na tomada.</div>");
+  h += F("<script>const FW={c:'esp8266',p:'" PLACA_ID "',n:'" PLACA_NOME "',v:'" FIRMWARE_VERSAO "',max:");
+  h += String(max);
+  h += F("};</script>");
+  server.sendContent(h);
+  server.sendContent_P(FW_HTML);        // área do arquivo, conferência da marca, barra e espera da volta
+
+  h = F("<div class=\"cap\">Firmware instalado</div><div class=\"grp\">");
+  h += linhaInfo("Tamanho", fmtBytes(ESP.getSketchSize()));
+  h += linhaSub(F("Assinatura (MD5)"), F("confere com o arquivo baixado"),
+                F("<span style=\"font-family:monospace;font-size:.76rem;word-break:break-all\">") + fwMd5() + F("</span>"));
+  h += F("</div><form method=\"GET\" action=\"/firmware.bin\"><button class=\"btn sec\" type=\"submit\">⬇️ Baixar o firmware instalado</button></form>"
+         "<div class=\"note\" style=\"margin-top:-8px\">Baixa <b>estacao-esp8266-" PLACA_ID "-" FIRMWARE_VERSAO ".bin</b>, para guardar ou "
+         "gravar em outro ESP desta mesma placa. O arquivo leva, em texto, as senhas padrão do EstacaoConfig.h (configuração, OTA e "
+         "portal do WiFi): guarde com cuidado. Não leva os ajustes nem o WiFi (para isso, use o backup abaixo).</div>");
+  server.sendContent(h);
+
   // Backup: exportar baixa o JSON; importar lê o arquivo no navegador, confere e envia no campo 'cfg'
   static const char BACKUP_HTML[] PROGMEM =
     "<div class=\"cap\">Backup das configurações</div>"
@@ -749,7 +847,7 @@ void cfgSistema(const String& r) {
     "<input type=\"file\" id=\"arq\" accept=\".json,application/json\" style=\"display:none\" onchange=\"importa(this)\">"
     "<button class=\"btn sec\" type=\"button\" onclick=\"document.getElementById('arq').click()\">Importar configurações</button></form>"
     "<div class=\"note\" style=\"margin-top:-8px\">O arquivo leva todos os ajustes, inclusive a chave do OpenWeatherMap e a DEVICE_KEY: "
-    "guarde-o com cuidado. Não leva o WiFi, as senhas do EstacaoConfig.h nem o ID do dispositivo. Ao importar, este ESP mantém o ID dele "
+    "guarde-o com cuidado. Não leva o WiFi, as senhas nem o ID do dispositivo. Ao importar, este ESP mantém o ID e a senha dele "
     "e reinicia.</div>"
     "<script>function importa(i){var f=i.files[0];i.value='';if(!f)return;"
     "if(f.size>4096){alert('Arquivo grande demais para um backup da estação.');return;}"
@@ -758,18 +856,16 @@ void cfgSistema(const String& r) {
     "if(confirm('Importar as configurações do ESP '+(j.chip||'?')+' (firmware '+(j.firmware||'?')+')? Este ESP mantém o ID dele e reinicia.')){"
     "document.getElementById('cfg').value=r.result;document.getElementById('fimp').submit();}};r.readAsText(f);}</script>";
   server.sendContent_P(BACKUP_HTML);
-  h = F("");
-  h += F("<div class=\"cap\">Reiniciar</div>"
+  server.sendContent_P(PSTR("<div class=\"cap\">Reiniciar</div>"
        "<form method=\"POST\" action=\"/reiniciar\" onsubmit=\"return confirm('Reiniciar o ESP agora?')\">"
        "<button class=\"btn sec\" type=\"submit\">Reiniciar o ESP</button></form>"
        "<div class=\"note\" style=\"margin-top:-8px\">Só reinicia a placa: o WiFi e os ajustes continuam salvos. "
        "A página volta sozinha em uns 15 s.</div>"
        "<div class=\"cap\">Reset geral</div>"
-       "<form method=\"POST\" action=\"/reset-geral\" onsubmit=\"return confirm('Apagar o WiFi e TODOS os ajustes e reiniciar?')\">"
+       "<form method=\"POST\" action=\"/reset-geral\" onsubmit=\"return confirm('Apagar o WiFi e TODOS os ajustes, voltar a senha para a padrão e reiniciar?')\">"
        "<button class=\"btn red\" type=\"submit\">Reset geral</button></form>"
-       "<div class=\"note\" style=\"margin-top:-8px\">Apaga o WiFi e todos os ajustes salvos e reinicia no padrão do código. "
-       "Também pode ser feito segurando o botão de reset geral por 10 s.</div>");
-  cfgRodape(h);
+       "<div class=\"note\" style=\"margin-top:-8px\">Apaga o WiFi e todos os ajustes salvos, <b>volta a senha para a padrão do código</b> "
+       "e reinicia. Também pode ser feito segurando o botão de reset geral por 10 s.</div>"));
 }
 
 /** GET /config: o menu, ou a seção pedida em ?s= (cada uma é uma página pequena, enviada em partes). */

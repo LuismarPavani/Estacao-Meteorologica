@@ -35,6 +35,7 @@ void logEvento(const String& msg) {
 /** Registra o resultado de um ajuste da /config (o texto da mensagem verde ou laranja, sem o ícone). */
 void logAjuste(const char* r) {
   if (!strncmp_P(r, PSTR("envio"), 5)) return;   // o envio ao painel já tem o seu próprio evento
+  if (!strncmp_P(r, PSTR("senha"), 5)) return;   // a troca de senha também (com o IP), em handleSenha()
   bool erro = false;
   String m = msgConfig(String(r), erro);
   if (m.length() == 0) return;
@@ -52,12 +53,13 @@ char logNivel(const char* txt) {
   if (!strncmp_P(txt, PSTR("Ligado"), 6))   // reinício depois de travar (Exception ou Watchdog)
     return (strstr_P(txt, PSTR("Exception")) || strstr_P(txt, PSTR("Watchdog"))) ? 'A' : 'I';
   if (!strncmp_P(txt, PSTR("Recusado"), 8) || strstr_P(txt, PSTR("falhou"))) return 'E';
+  if (!strncmp_P(txt, PSTR("Firmware baixado"), 16)) return 'I';   // senão "baixa" (bateria baixa) vira AVISO
   if (strstr_P(txt, PSTR("rodando na bateria")) || strstr_P(txt, PSTR("baixa")) ||
       strstr_P(txt, PSTR("falta ")) || strstr_P(txt, PSTR("sem rede"))) return 'A';
   if (strstr_P(txt, PSTR("falha")) || strstr_P(txt, PSTR("caiu")) || strstr_P(txt, PSTR("errada")) ||
       strstr_P(txt, PSTR("Recusado")) || strstr_P(txt, PSTR("crítica"))) return 'E';
   if (strstr_P(txt, PSTR("voltou")) || strstr_P(txt, PSTR("Login na")) || strstr_P(txt, PSTR("Ajuste:")) ||
-      strstr_P(txt, PSTR("normal")) || strstr_P(txt, PSTR("carga completa"))) return 'O';
+      strstr_P(txt, PSTR("normal")) || strstr_P(txt, PSTR("carga completa")) || strstr_P(txt, PSTR("trocada"))) return 'O';
   return 'I';
 }
 

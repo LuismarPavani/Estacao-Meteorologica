@@ -4,7 +4,7 @@ Estação meteorológica doméstica com **ESP8266**, display **OLED**, sensor de
 
 ![Plataforma](https://img.shields.io/badge/plataforma-ESP8266-blue)
 ![IDE](https://img.shields.io/badge/IDE-Arduino-00979D)
-![Versão](https://img.shields.io/badge/firmware-3.12.0-success)
+![Versão](https://img.shields.io/badge/firmware-3.13.2-success)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-lightgrey)
 
 > Projeto baseado no exemplo **WeatherStation** da biblioteca [ThingPulse ESP8266 Weather Station](https://github.com/ThingPulse/esp8266-weather-station) (MIT), bastante ampliado.
@@ -74,7 +74,8 @@ Estação meteorológica doméstica com **ESP8266**, display **OLED**, sensor de
 - Atualização **OTA** protegida por senha.
 - **Funciona sem roteador**: se a rede cair (ou não estiver no ar ao ligar), a estação segue funcionando e reconecta sozinha.
 - **Proteção contra CSRF**: outros sites abertos no navegador não conseguem mudar os ajustes da estação.
-- **Senha na `/config`**, digitada uma vez por navegador (login lembrado por 30 dias). A página principal continua aberta para consulta.
+- **Senha na `/config`**, digitada uma vez por navegador (login lembrado por 30 dias), **trocável pela página** como num roteador: a `CONFIG_SENHA` é a senha de fábrica e o reset geral volta a ela. A página principal continua aberta para consulta.
+- **Atualização do firmware pelo navegador** (envia o `.bin`, com conferência da placa e da versão) e **download do firmware instalado**.
 - **LED azul de status**: conectando, sem WiFi, enviando dados, sucesso e falha.
 - Envio periódico das leituras para uma **API REST** (a cada 15 min) e botão **"Enviar dados agora"**.
 - Seção **Sistema** com memória, flash, motivo do último reinício, versão do firmware etc.
@@ -357,9 +358,39 @@ A página segue o estilo dos **Ajustes do iPhone**. Ela abre num **menu** com um
 | **Painel web** | Último envio, envio automático, cidade enviada, **Enviar dados agora** e os dados do painel (ID do dispositivo, URL da API e `DEVICE_KEY`) |
 | **WiFi** | Dados da conexão com ícone de sinal, abrir o portal de configuração e apagar a rede salva |
 | **LED de status** | Piscar para indicar o estado e seguir o horário da tela |
-| **Sistema** | Em 4 grupos: **Funcionamento** (tempo ligado, último reinício, hora, servidores NTP, sensor, coordenadas com link para o mapa), **Memória** (barras coloridas de programa, memória livre, maior bloco e fragmentação), **Hardware** (chip, CPU, flash) e **Software** (firmware, core, SDK). Botão **Copiar diagnóstico**, **Desconectar todos os navegadores** (login), **Exportar e Importar configurações** (backup), **Reiniciar o ESP** e **Reset geral** (apaga WiFi e todos os ajustes, com confirmação) |
+| **Sistema** | Em 3 abas. **Informações**: 4 grupos, **Funcionamento** (tempo ligado, último reinício, hora, servidores NTP, sensor, coordenadas com link para o mapa), **Memória** (barras coloridas de programa, memória livre, maior bloco e fragmentação), **Hardware** (chip, CPU, flash) e **Software** (firmware, core, SDK), mais o botão **Copiar diagnóstico**. **Segurança**: situação da senha, **trocar a senha** e **Desconectar todos os navegadores**. **Manutenção**: **atualizar o firmware** (enviar o `.bin`), **baixar o firmware instalado**, **Exportar e Importar configurações** (backup), **Reiniciar o ESP** e **Reset geral** (apaga WiFi e todos os ajustes e volta a senha para a padrão, com confirmação) |
 
-Todas as páginas pedem login (`CONFIG_SENHA`). O botão **Sair** fica no fim do menu.
+Todas as páginas pedem login (a senha trocada pela página ou, sem troca, a `CONFIG_SENHA`). Enquanto a senha padrão estiver em uso, o menu mostra um aviso com o link **Trocar agora**. O botão **Sair** fica no fim do menu.
+
+### Senha da configuração
+
+Funciona como a de um roteador:
+
+- **Senha padrão:** a `CONFIG_SENHA` do `EstacaoConfig.h`. Enquanto ela estiver em uso, o menu e o resumo da Sistema avisam.
+- **Trocar:** em `/config` → Sistema → **Segurança**, com a senha atual, a nova (de 8 a 32 caracteres; letra com acento conta como 2) e a repetição. A página mostra a força da senha e confere se as duas são iguais.
+- **O que é gravado:** só um hash SHA-256 da senha com um sal sorteado a cada troca, no fim da área de ajustes da EEPROM. A senha nunca é gravada nem vai no backup. Importar um backup não muda a senha.
+- **Depois de trocar:** este navegador continua conectado; os outros precisam entrar com a senha nova.
+- **Esqueceu:** o **reset geral** (botão segurado por 10 s ou pela aba Manutenção) volta para a senha padrão, mas apaga também o WiFi e os ajustes. Exporte um backup antes, se puder.
+- A senha do OTA (`OTA_SENHA`) e a do portal do WiFi (`PORTAL_SENHA`) continuam fixas no `EstacaoConfig.h`.
+
+### Atualizar o firmware pelo navegador
+
+Em `/config` → Sistema → **Manutenção**:
+
+1. Na Arduino IDE, use **Sketch → Exportar binário compilado** e pegue o arquivo `EstacaoMeteorologica.ino.bin`, compilado com a placa certa no `EstacaoConfig.h`.
+2. Toque em **Escolher o arquivo .bin** (ou arraste o arquivo). A página lê a **marca** do arquivo e mostra a placa e a versão antes de enviar: recusa arquivo de outra placa, de outro chip ou sem a marca, e pede confirmação para voltar a uma versão mais antiga.
+3. **Atualizar** envia o arquivo com uma barra de progresso. O OLED mostra a porcentagem. O ESP confere a marca de novo, grava no espaço livre da flash e só então reinicia com a versão nova. A página espera o ESP voltar e mostra "Firmware atualizado".
+
+Se a conexão cair ou o arquivo for recusado, nada muda: o firmware atual continua. Os ajustes, a senha, o WiFi e o ID do dispositivo são mantidos. Na bateria, a página avisa do risco e pede para ligar na tomada se puder.
+
+**A marca** é o texto `@@ESTACAO-FW|chip=esp8266|placa=comum|versao=3.13.0@@` (ou `placa=oled`), montado automaticamente pelo código a partir da placa escolhida no `EstacaoConfig.h` e do `FIRMWARE_VERSAO`. Firmwares anteriores à 3.13.0 não têm a marca: a 3.13.0 precisa ser gravada pela USB ou pelo OTA da IDE; as seguintes já podem ir pelo navegador.
+
+**Baixar o firmware instalado** gera `estacao-esp8266-<placa>-<versão>.bin`, lido da própria flash, com o MD5 mostrado na página para conferir. Serve para guardar a versão antes de atualizar ou gravar em outro ESP **da mesma placa**:
+
+- num ESP que já tenha a 3.13.0 ou mais nova: pela própria página (Manutenção);
+- num ESP novo ou com outro programa: com o `esptool` (vem junto com o pacote do ESP8266 na Arduino IDE), por exemplo `esptool.py --port COM3 write_flash 0x0 estacao-esp8266-comum-3.13.0.bin`. A IDE em si não grava um `.bin` pronto.
+
+O arquivo leva, em texto, as senhas padrão do `EstacaoConfig.h` (configuração, OTA e portal): guarde-o como uma senha. Ele não leva os ajustes nem o WiFi (para isso, use o backup).
 
 Tudo é gravado na EEPROM e sobrevive a reinicializações e a novos uploads (só uma limpeza total da flash apaga). Campos de chave aceitam deixar em branco para **manter o valor atual**; só os 4 últimos caracteres aparecem.
 
@@ -400,7 +431,7 @@ Em `/config` → Sistema → **Backup das configurações**:
 - **Exportar configurações** baixa o arquivo `estacao-<chip>.json` com todos os ajustes: cidade (ID e coordenadas), chave do OpenWeatherMap, idioma, fuso e horário de verão, telas do OLED, tempo de cada tela, tempo de tela ligada, brilho e brilho noturno, agenda, bateria, sensor de energia, economia na bateria, LED de status, URL do painel e `DEVICE_KEY`.
 - **Importar configurações** abre a escolha do arquivo. O navegador confere se é um backup da estação e pede confirmação; o ESP aplica cada campo com as mesmas regras da `/config`, grava, mostra quantos ajustes aplicou (e quais ignorou, se algum valor estiver fora da faixa) e reinicia.
 - **ID do dispositivo:** nunca vai no arquivo. Ao importar, cada ESP mantém o ID dele (o salvo em Painel web ou o padrão `esp8266-<chip>`), para o painel não misturar as leituras de dois ESPs.
-- **O que fica de fora:** o WiFi (fica com o WiFiManager), as senhas do `EstacaoConfig.h` e o login dos navegadores.
+- **O que fica de fora:** o WiFi (fica com o WiFiManager), as senhas do `EstacaoConfig.h`, a senha trocada pela página e o login dos navegadores.
 - **Campos ausentes** no arquivo, e chaves em branco, mantêm o valor atual do ESP. Uma URL do painel em branco desliga o envio, como na `/config`.
 
 O arquivo é um JSON simples, de um nível, que pode ser lido e editado num editor de texto:
@@ -565,11 +596,14 @@ curl -X POST "https://SEU-APP.vercel.app/api/readings" \
 | GET | `/log.json` | Registro de eventos, do mais novo para o mais antigo (com login) |
 | GET | `/sistema.json` | Linhas da seção Sistema que mudam (tempo ligado, hora, sensor e memória), já em HTML (com login) |
 | POST | `/log/limpar` | Apaga o registro de eventos (com login) |
-| GET | `/config` e `/config?s=clima\|display\|hora\|bateria\|painel\|wifi\|led\|sistema` | Menu das configurações e cada seção (pede login) |
+| GET | `/config` e `/config?s=clima\|display\|hora\|bateria\|painel\|wifi\|led\|sistema\|log` | Menu das configurações e cada seção (pede login). Abas da Sistema: `&a=seg` (Segurança) e `&a=man` (Manutenção) |
 | GET | `/login` | Página de login da configuração |
 | POST | `/login` | Confere a senha (`senha`) e grava o cookie de login por `LOGIN_DIAS` dias |
 | POST | `/sair` | Sai da configuração só neste navegador |
 | POST | `/sair-todos` | Desconecta todos os navegadores (troca o sal do login) |
+| POST | `/senha` | Troca a senha da `/config` (`atual`, `nova`, `nova2`; com login) |
+| POST | `/atualizar?t=<bytes>&v=<versão>` | Recebe o firmware (`.bin` no campo `bin`, multipart), confere a marca e reinicia; responde `{"ok":true,"v":"3.13.0"}` ou `{"ok":false,"erro":"..."}` (com login) |
+| GET | `/firmware.bin` | Baixa o firmware instalado (`estacao-esp8266-<placa>-<versão>.bin`, com login) |
 | POST | `/salvar` | Salva chave, cidade (`lat`/`lon` e/ou `locId`) e idioma |
 | POST | `/hora` | Salva o fuso horário (`fuso`, em minutos) e o horário de verão (`verao`) |
 | GET | `/buscar-cidade?q=Campinas,BR` | Busca a cidade pelo nome (até 5 resultados com as coordenadas, em JSON; pede login) |
@@ -632,7 +666,7 @@ Todas as senhas e constantes ajustáveis ficam no `EstacaoConfig.h`. Os `.ino` n
 | Constante | O que faz |
 |---|---|
 | `OTA_SENHA` | Senha pedida pela Arduino IDE no envio de firmware pela rede (OTA) |
-| `CONFIG_SENHA`, `LOGIN_DIAS` | Senha da `/config` (`""` = sem senha, não recomendado) e por quantos dias cada navegador fica conectado (30) |
+| `CONFIG_SENHA`, `LOGIN_DIAS` | Senha **padrão** da `/config` (vale até ser trocada pela página e volta com o reset geral; `""` = sem senha, não recomendado) e por quantos dias cada navegador fica conectado (30) |
 | `PORTAL_SSID`, `PORTAL_SENHA` | Nome e senha (8 a 63 caracteres, WPA2) da rede do portal de configuração do WiFi. Senha fora desse tamanho gera erro de compilação |
 | `OWM_APP_ID_PADRAO` | Chave padrão do OpenWeatherMap (`""` = informar em `/config`) |
 | `DEVICE_KEY_PADRAO` | `DEVICE_KEY` padrão do painel (`""` = informar em `/config`) |
@@ -701,6 +735,7 @@ O firmware é dividido em seções numeradas e em abas. As seções 2 e 3, junto
 | `Web.ino` | Servidor web: utilitários de texto, login da `/config` e página principal | Quase igual |
 | `WebConfig.ino` | Página `/config` (seções e tabelas) | Quase igual |
 | `WebAcoes.ino` | Busca de cidade (GET) e ações (POST) | Quase igual |
+| `Atualizacao.ino` | Atualização do firmware pelo navegador e download do instalado | Troca o `Update.begin`/`end` e a leitura da partição |
 | `Backup.ino` | Backup das configurações (exportar e importar) | Igual |
 | `Registro.ino` | Registro de eventos (`/config` → Registro) | Igual |
 
@@ -717,11 +752,12 @@ O firmware é dividido em seções numeradas e em abas. As seções 2 e 3, junto
 
 - **Senhas no `EstacaoConfig.h`:** a senha do OTA (`OTA_SENHA`) e a do portal de WiFi (`PORTAL_SENHA`) ficam só nesse arquivo. **Troque as duas antes de gravar.** Sem uma senha forte no OTA, qualquer pessoa na rede pode tentar enviar firmware para o ESP. Sem senha no portal, quem estiver por perto poderia configurar o WiFi dele.
 - **Não publique o `EstacaoConfig.h`.** Se usar Git, coloque-o no `.gitignore` e publique só o `EstacaoConfig.example.h`, que não tem senhas reais.
-- **Senha na `/config` (`CONFIG_SENHA`):** a configuração e todas as ações (salvar, enviar, resets, portal) pedem login. A senha é digitada uma vez em cada navegador, que fica conectado por `LOGIN_DIAS` dias (padrão 30), mesmo fechando o navegador ou reiniciando o ESP. Ficam sem senha só a página principal, `/json`, `/historico` e o botão de ligar/apagar a tela. Após 5 senhas erradas seguidas, o login fica bloqueado por 1 minuto.
-  - **Sair:** o botão "Sair", no fim do menu da `/config`, desconecta só aquele navegador. "Desconectar todos os navegadores" (seção Sistema), trocar a `CONFIG_SENHA` ou o reset geral desconectam todos.
-  - **Como funciona:** o cookie guarda um SHA-256 da senha com um sal aleatório gravado na EEPROM; a senha em si nunca vai no cookie. O cookie é `HttpOnly` e `SameSite=Lax`.
+- **Senha na `/config`:** vale a `CONFIG_SENHA` até ser trocada pela página (veja [Senha da configuração](#senha-da-configuração)). A configuração e todas as ações (salvar, enviar, resets, portal) pedem login. A senha é digitada uma vez em cada navegador, que fica conectado por `LOGIN_DIAS` dias (padrão 30), mesmo fechando o navegador ou reiniciando o ESP. Ficam sem senha só a página principal, `/json`, `/historico` e o botão de ligar/apagar a tela. Após 5 senhas erradas seguidas, o login fica bloqueado por 1 minuto.
+  - **Sair:** o botão "Sair", no fim do menu da `/config`, desconecta só aquele navegador. "Desconectar todos os navegadores" (Sistema → Segurança), trocar a senha (pela página ou a `CONFIG_SENHA`) ou o reset geral desconectam todos.
+  - **Como funciona:** o cookie guarda um SHA-256 da senha (ou, com a senha trocada, do hash dela) com um sal aleatório gravado na EEPROM; a senha em si nunca vai no cookie nem é gravada. O cookie é `HttpOnly` e `SameSite=Lax`.
   - **Limite:** o ESP só fala HTTP, então a senha e o cookie trafegam sem criptografia na rede local. Use o ESP em rede confiável e **não exponha a porta 80 à internet**.
-  - **Esqueceu a senha?** Ela é a `CONFIG_SENHA` do `EstacaoConfig.h`. O reset geral não muda a senha. Para trocá-la, edite o arquivo e grave o firmware de novo.
+  - **Esqueceu a senha?** Sem troca pela página, ela é a `CONFIG_SENHA` do `EstacaoConfig.h`. Se foi trocada, o reset geral volta para a `CONFIG_SENHA` (apagando também o WiFi e os ajustes).
+- **Firmware pelo navegador:** só com login, só de um `.bin` com a marca deste chip e desta placa, e o firmware atual só é trocado depois de o arquivo chegar inteiro e conferido. O `.bin` baixado em Manutenção leva as senhas padrão do `EstacaoConfig.h` em texto: guarde-o como uma senha.
 - **Arquivo de backup:** leva a chave do OpenWeatherMap e a `DEVICE_KEY` em texto. Guarde-o como uma senha e não o publique. Não leva o WiFi, as senhas do `EstacaoConfig.h` (OTA, portal e `/config`) nem o sal do login.
 - **Proteção contra CSRF:** todos os `POST` conferem os cabeçalhos `Origin`/`Referer` e `Host`. Assim, um site aberto no navegador não consegue apagar ajustes nem trocar a URL do painel para capturar a `DEVICE_KEY`, nem por DNS rebinding. O pedido só é aceito quando vem da página do próprio ESP, aberta pelo IP ou pelo nome dele na rede. Pedidos sem esses cabeçalhos (`curl`, scripts) passam por essa verificação, porque não vêm de um navegador, mas as ações protegidas ainda exigem o cookie de login.
 - **Chaves ficam gravadas em texto na flash** (chave do OpenWeatherMap, `DEVICE_KEY`, WiFi). Apagar a flash por completo as remove.
@@ -759,9 +795,10 @@ O firmware é dividido em seções numeradas e em abas. As seções 2 e 3, junto
 | **Erro "PORTAL_SENHA precisa ter de 8 a 63 caracteres"** | A senha do portal no `EstacaoConfig.h` é curta ou longa demais para o WPA2 |
 | **Botão não responde** | Ligue entre o pino e o GND (D7 para as telas, D6 para o reset geral); confira `PIN_BOTAO_TELA` e `PIN_BOTAO_RESET`; cliques durante o envio à API ou a atualização do clima podem ser perdidos |
 | **Quero trocar de rede WiFi** | Segure o botão das telas por 8 s, ou seção WiFi → "Apagar dados de WiFi" |
-| **Esqueci a senha da `/config`** | Ela é a `CONFIG_SENHA` do `EstacaoConfig.h`. O reset geral não muda a senha. Sem o arquivo, defina uma senha nova nele e grave o firmware de novo (pela USB, ou por OTA se lembrar a `OTA_SENHA`) |
+| **Esqueci a senha da `/config`** | Se nunca foi trocada pela página, é a `CONFIG_SENHA` do `EstacaoConfig.h`. Se foi trocada, faça o **reset geral** (segure o botão de reset geral por 10 s): a senha volta para a `CONFIG_SENHA`, mas o WiFi e os ajustes também são apagados |
+| **A atualização pelo navegador recusa o arquivo** | "Outra placa": compile com a placa certa no `EstacaoConfig.h`. "Sem a marca": é outro arquivo (use o `.ino.bin`) ou uma versão anterior à 3.13.0, que só vai pela USB ou pelo OTA da IDE. "Outro tamanho de flash": confira o tamanho da flash em Ferramentas na IDE |
 | **"Muitas tentativas erradas"** | Após 5 senhas erradas seguidas, o login fica bloqueado por 1 minuto |
-| **Pede a senha de novo antes dos 30 dias** | Alguém usou "Desconectar todos os navegadores", a `CONFIG_SENHA` mudou, foi feito um reset geral, ou o navegador apagou os cookies (modo anônimo, limpeza de dados) |
+| **Pede a senha de novo antes dos 30 dias** | Alguém usou "Desconectar todos os navegadores", a senha foi trocada (pela página ou a `CONFIG_SENHA`), foi feito um reset geral, ou o navegador apagou os cookies (modo anônimo, limpeza de dados) |
 | **"Arquivo inválido: não é um backup da estação"** | O arquivo não é o JSON exportado pela estação, foi editado com erro ou é de uma versão mais nova do formato. Nada foi alterado |
 | **Importei e algum ajuste não mudou** | A resposta da importação lista os campos ignorados (valor fora da faixa); o ESP manteve o valor que já tinha. Campos que não vieram no arquivo e chaves em branco também mantêm o atual |
 | **Quero voltar ao padrão de fábrica** | Segure o botão de reset geral por 10 s, ou `/config` → Sistema → **Reset geral** (apaga o WiFi e todos os ajustes) |
@@ -773,6 +810,7 @@ O firmware é dividido em seções numeradas e em abas. As seções 2 e 3, junto
 ```
 EstacaoMeteorologica/
 ├── EstacaoMeteorologica.ino    # aba principal: bibliotecas, tipos, globais, tabelas, setup e loop
+├── Atualizacao.ino       # aba: atualizar o firmware pelo navegador e baixar o instalado
 ├── Backup.ino            # aba: exportar e importar as configurações
 ├── Registro.ino          # aba: registro de eventos (/config → Registro)
 ├── Clima.ino             # aba: clima do OpenWeatherMap
@@ -828,6 +866,9 @@ EstacaoMeteorologica/
 | **3.11.0** | Seção **Sistema** se atualiza sozinha a cada 5 s enquanto está aberta (tempo ligado, hora, sensor e as 4 barras de memória), com **Pausar** e "Atualizado às ..."; busca só as linhas que mudam (rota `/sistema.json`, com login, ~1,5 KB) e para quando a aba fica em segundo plano |
 | **3.11.1** | Menu da `/config`: o resumo do WiFi mostra o sinal em % (`Sua_Rede · sinal 96%`) no lugar do dBm; o dBm continua na seção WiFi |
 | **3.12.0** | **Estado de carga** da bateria (com a bateria e a placa UPS ativas): na bateria, na tomada, carregando ou carga completa, pela energia externa e pela variação da tensão em 5 min. Aparece no OLED (raio no lugar da tomada ao carregar, ✓ com a carga completa), na página principal (raio no ícone e faixa de aviso), em `/config` → Bateria e energia (linha Carregamento; "Estado" passou a "Nível"), no resumo do menu, no `/json` (`carga`), no registro e no envio ao painel (campo `charge_state`, ignorado por painéis antigos) |
+| **3.13.0** | **Senha trocável** como num roteador: a `CONFIG_SENHA` vira a senha de fábrica (aviso no menu enquanto estiver em uso), a troca fica em Sistema → Segurança (guardada só como hash com sal, fora do backup) e o reset geral volta à padrão (rota `/senha`). **Sistema em 3 abas** (Informações, Segurança, Manutenção). **Atualização do firmware pelo navegador** em Manutenção: o arquivo tem uma **marca** com chip, placa e versão, conferida pela página antes de enviar e pelo ESP antes de trocar (recusa outra placa, outro chip ou arquivo sem marca; pede confirmação para voltar de versão), com barra de progresso, porcentagem no OLED e reinício sozinho (rota `/atualizar`). **Download do firmware instalado** com o MD5 (rota `/firmware.bin`). Nova aba `Atualizacao.ino`. A 3.13.0 precisa ser gravada pela USB ou pelo OTA da IDE |
+| **3.13.1** | Registro: "Firmware baixado" aparece como INFO (saía como AVISO, porque o texto contém "baixa", a palavra usada para bateria baixa) |
+| **3.13.2** | OLED da atualização pelo navegador mostra as duas versões (`3.13.2  >  3.13.3`): a página informa a versão do arquivo, já lida da marca (rota `/atualizar?t=<bytes>&v=<versão>`); a conferência continua sendo a marca, no fim do envio |
 
 ---
 

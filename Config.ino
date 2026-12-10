@@ -21,6 +21,12 @@ void carregaConfig() {
     memcpy(sessaoSal, c.sessaoSal, sizeof(sessaoSal));
     sessaoSalOk = true;
   }
+  if (c.senhaOk == 0xA5) {              // senha trocada pela página: também gravada à parte
+    memcpy(senhaSal, c.senhaSal, sizeof(senhaSal));
+    memcpy(senhaHash, c.senhaHash, sizeof(senhaHash));
+    senhaQuando = c.senhaQuando;
+    senhaPropria = true;
+  }
   if (c.magic != CFG_MAGIC) return;     // nada salvo ainda: mantém os padrões do código
   c.apiKey[sizeof(c.apiKey) - 1] = 0;
   c.locationId[sizeof(c.locationId) - 1] = 0;
@@ -122,6 +128,10 @@ void salvaConfig() {
   c.ecoOk = 0xA5;
   c.eco = ecoBateria ? 1 : 0;
   c.ecoIntervalo = ecoIntervaloMin;
+  c.senhaOk = senhaPropria ? 0xA5 : 0;  // a senha trocada continua (salvar outro ajuste não a apaga)
+  memcpy(c.senhaSal, senhaSal, sizeof(senhaSal));
+  memcpy(c.senhaHash, senhaHash, sizeof(senhaHash));
+  c.senhaQuando = senhaQuando;
   EEPROM.put(0, c);
   EEPROM.commit();
 }

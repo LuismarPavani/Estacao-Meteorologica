@@ -69,6 +69,22 @@ void desenhaAbertura() {
   display.display();
 }
 
+/**
+ * OLED durante a atualização do firmware pelo navegador: título, versão instalada, barra e o texto
+ * de baixo (porcentagem ou etapa). Desenha na hora: o loop fica parado enquanto o arquivo chega.
+ */
+void desenhaAtualizacao(uint8_t pct, const String& texto) {
+  display.clear();
+  display.setTextAlignment(TEXT_ALIGN_CENTER);
+  display.setFont(ArialMT_Plain_10);
+  display.drawString(64, 2, F("ATUALIZANDO"));
+  if (fw.vNova[0]) display.drawString(64, 15, String(F(FIRMWARE_VERSAO "  >  ")) + fw.vNova);   // atual > nova
+  else display.drawString(64, 15, F("firmware v" FIRMWARE_VERSAO));
+  display.drawProgressBar(4, 31, 120, 9, pct);
+  display.drawString(64, 46, texto);
+  display.display();
+}
+
 /** Mostra no OLED uma mensagem com barra de progresso (usada durante a atualização do clima). */
 void desenhaProgresso(OLEDDisplay *display, int percentage, String label) {
   display->clear();

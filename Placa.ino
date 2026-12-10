@@ -138,8 +138,9 @@ void resetGeralPeloBotao() {
   display.clear();
   display.setTextAlignment(TEXT_ALIGN_CENTER);
   display.setFont(ArialMT_Plain_10);
-  display.drawString(64, 14, F("Reset geral"));
-  display.drawString(64, 28, F("Apagando tudo..."));
+  display.drawString(64, 8, F("Reset geral"));
+  display.drawString(64, 22, F("Apagando tudo..."));
+  display.drawString(64, 38, F("senha volta ao padrão"));
   display.display();
   delay(1200);
   limpaConfig();

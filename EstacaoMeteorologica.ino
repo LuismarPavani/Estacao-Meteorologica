@@ -67,6 +67,7 @@ See more at https://thingpulse.com
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <ArduinoOTA.h>                 // atualização de firmware pela rede
+#include <Updater.h>                    // atualização pelo navegador (/config → Sistema → Manutenção)
 #include <EEPROM.h>                     // guarda os ajustes da /config na flash
 #include <Ticker.h>                     // pisca o LED de status sem travar o loop
 #include <Wire.h>                       // I2C do display OLED
@@ -149,6 +150,19 @@ See more at https://thingpulse.com
   #define LOG_BYTES 1024
 #endif
 
+// Marca do firmware: texto fixo dentro do .bin com o chip, a placa e a versão (montado pelos #define
+// acima). A atualização pelo navegador (/config → Sistema → Manutenção) só aceita um .bin com a marca
+// deste chip e desta placa. A página procura a mesma marca no arquivo antes de enviar.
+#if defined(PLACA_OLED_INTEGRADO)
+  #define PLACA_ID   "oled"
+  #define PLACA_NOME "NodeMCU com OLED integrado"
+#else
+  #define PLACA_ID   "comum"
+  #define PLACA_NOME "ESP8266 com OLED externo"
+#endif
+#define FW_MARCA_DADOS   "chip=esp8266|placa=" PLACA_ID "|"   // o que precisa bater (a versão pode ser outra)
+#define FW_MARCA_PREFIXO 13                                   // tamanho de "@@ESTACAO-FW|"
+
 // ==========================================================================================
 //  4. TIPOS
 // ==========================================================================================
@@ -198,6 +212,30 @@ struct Config {
   uint8_t ecoOk;                        // 0xA5 = escolha da economia na bateria salva
   uint8_t eco;                          // 1 = economia na bateria ligada
   uint8_t ecoIntervalo;                 // envio ao painel na bateria, em minutos
+  // 3.13.0: senha da /config trocada pela página (gravada à parte, como o sal do login). O reset
+  // geral apaga tudo e a senha volta a ser a CONFIG_SENHA do EstacaoConfig.h.
+  uint8_t senhaOk;                      // 0xA5 = senha trocada pela página
+  uint8_t senhaSal[16];                 // sal da senha, sorteado a cada troca
+  uint8_t senhaHash[32];                // SHA-256(senhaSal + senha): a senha nunca é gravada
+  int32_t senhaQuando;                  // quando foi trocada (hora da internet; 0 = desconhecida)
+};
+
+// Estado do envio de um firmware pelo navegador (POST /atualizar, recebido em pedaços)
+enum { FW_PARADO = 0, FW_RECEBENDO = 1, FW_RECUSADO = 2, FW_ERRO = 3, FW_OK = 4 };
+struct FwEnvio {
+  uint8_t estado;                       // FW_*
+  uint8_t updErro;                      // código de erro do Update (gravação na flash)
+  uint8_t pctTela;                      // última porcentagem desenhada no OLED
+  bool capturando;                      // achou o começo da marca: copiando o resto
+  bool marcaFim;                        // marca completa lida
+  uint8_t marcaLen;
+  uint8_t anelPos;
+  uint8_t anel[FW_MARCA_PREFIXO];       // últimos bytes recebidos (acha a marca mesmo entre dois pedaços)
+  char marca[64];                       // "chip=...|placa=...|versao=..."
+  char vNova[16];                       // versão do arquivo, lida pela página (?v=): só para o OLED
+  uint32_t total;                       // tamanho do arquivo, informado pela página (?t=)
+  uint32_t recebido;
+  const __FlashStringHelper* erro;      // motivo da recusa (texto na flash)
 };
 
 // Leitor da resposta da busca de cidades (API de geocodificação do OpenWeatherMap), lida aos poucos
@@ -356,8 +394,18 @@ unsigned long nextRede = 0;
 bool otaIniciado = false;               // true depois de ArduinoOTA.begin() (só com WiFi conectado)
 
 // ---- Login da /config (cookie lembrado por LOGIN_DIAS dias) -------------------------------
-uint8_t sessaoSal[16];                  // sal aleatório: o cookie é SHA-256(sal + CONFIG_SENHA)
+uint8_t sessaoSal[16];                  // sal aleatório: o cookie é SHA-256(sal + senha), veja tokenSessao()
 bool sessaoSalOk = false;               // false = ainda sem sal (é gerado no 1º login, com o WiFi ligado)
+bool senhaPropria = false;              // true = senha trocada pela página (a CONFIG_SENHA deixa de valer)
+uint8_t senhaSal[16];                   // sal da senha trocada
+uint8_t senhaHash[32];                  // SHA-256(senhaSal + senha trocada)
+int32_t senhaQuando = 0;                // quando a senha foi trocada (0 = desconhecido)
+
+// ---- Atualização do firmware pelo navegador --------------------------------------------------
+// A marca vai no .bin (veja FW_MARCA_DADOS). É lida pelo código ao conferir um arquivo recebido,
+// então o compilador não a descarta.
+static const char FW_MARCA[] PROGMEM = "@@ESTACAO-FW|" FW_MARCA_DADOS "versao=" FIRMWARE_VERSAO "@@";
+FwEnvio fw;                             // estado do envio em andamento
 uint8_t loginFalhas = 0;                // senhas erradas seguidas
 unsigned long loginLiberaEm = 0;        // após 5 erros, novas tentativas só depois deste millis()
 
@@ -616,6 +664,7 @@ int parseHora(const String& t);
 String semPorta(String h);
 String hostDaUrl(const String& url);
 bool hostEhDesteEsp(const String& host);
+bool origemOk();
 bool requisicaoSegura();
 void redirecionaConfig(const char* r);
 String fmtBytes(uint32_t b);
@@ -628,14 +677,20 @@ int8_t parseCoord(String s, float& out, float minimo, float maximo);
 
 // ---- SERVIDOR WEB: LOGIN DA /config -------------------------------------------------------
 bool loginAtivo();
+bool senhaPadraoEmUso();
+void sha256Sal(const uint8_t* sal, size_t nSal, const uint8_t* txt, size_t nTxt, uint8_t* out);
 String tokenSessao();
 bool comparaSeguro(const String& a, const String& b);
+bool senhaConfere(const String& s);
 void gravaSalSessao();
 void geraSalSessao();
+void gravaSenha();
 bool logado();
 bool exigeLogin();
+void enviaCookieLogin();
 void paginaLogin();
 void handleLogin();
+void handleSenha();
 void handleSair();
 void handleSairTodos();
 
@@ -678,7 +733,19 @@ void cfgPainel(const String& r);
 void cfgWiFi(const String& r);
 void cfgLed(const String& r);
 void cfgSistema(const String& r);
+void cfgSistemaSeg();
+void cfgSistemaMan();
 void paginaConfig();
+
+// ---- ATUALIZAÇÃO DO FIRMWARE PELO NAVEGADOR E DOWNLOAD -------------------------------------
+uint32_t fwEspacoMax();
+String fwMd5();
+String fwCampo(const char* marca, PGM_P nome);
+void fwProcuraMarca(const uint8_t* b, size_t n);
+void handleAtualizarEnvio();
+void handleAtualizarFim();
+void handleBaixarFirmware();
+void desenhaAtualizacao(uint8_t pct, const String& texto);
 
 // ---- SERVIDOR WEB: BUSCA DE CIDADE (GET) ------------------------------------------------
 void handleBuscaCidade();
@@ -938,6 +1005,10 @@ input.sw:checked{background:#66bb6a}input.sw:checked::after{left:23px}
 .est.c{background:#66bb6a26;color:#8fdc98}.est.f{background:#4fc3f726;color:#81d4fa}
 .est.t{background:#ffffff1a;color:#dfe7ee}.est.b{background:#ffb74d26;color:#ffcc80}
 @keyframes pisca{50%{opacity:.35}}.anima{animation:pisca 1.6s infinite}
+.est.r{background:#ef535033;color:#ff8a80}
+.abas{display:flex;background:#ffffff14;border-radius:10px;padding:3px;margin:-6px 0 18px}
+.abas a{flex:1;text-align:center;padding:7px 4px;border-radius:8px;color:#a9c1cf;text-decoration:none;font-size:.86rem;font-weight:500}
+.abas a.on{background:#ffffff26;color:#fff;font-weight:600}
 </style>)rawliteral";
 
 // ---- /config → Registro: lista de eventos que se atualiza sozinha (dados de /log.json) ------
@@ -1025,6 +1096,101 @@ finally{clearTimeout(to);ocupado=false}};
 const pausar=()=>{pausa=!pausa;document.getElementById('bp').textContent=pausa?'▶ Continuar':'⏸ Pausar';
 document.getElementById('bp').className=pausa?'mini sec':'mini';if(!pausa)busca()};
 setInterval(busca,5000);
+</script>
+)rawliteral";
+
+// ---- /config → Sistema → Segurança: força da senha e conferência da repetição ---------------
+// Funções como 'const x=()=>{}' (uma linha começando com 'function x(){' vira protótipo C++ aqui).
+static const char SENHA_JS[] PROGMEM = R"rawliteral(<style>
+.forca{display:flex;gap:4px;margin-top:8px}.forca i{flex:1;height:4px;border-radius:2px;background:#ffffff1f}
+.forca.n1 i:nth-child(-n+1){background:#ef5350}.forca.n2 i:nth-child(-n+2){background:#ffb74d}
+.forca.n3 i:nth-child(-n+3){background:#66bb6a}.forca.n4 i{background:#66bb6a}
+.dica{font-size:.76rem;color:#a9c1cf;margin-top:5px}.dica.err{color:#ff8a80}.dica.ok{color:#8fdc98}</style>
+<script>
+const forca=()=>{const g=id=>document.getElementById(id),n=g('sn').value,r=g('sr').value;
+let p=0;if(n.length>=8)p++;if(n.length>=12)p++;if(/[a-z]/i.test(n)&&/\d/.test(n))p++;if(/[^a-z0-9]/i.test(n))p++;p=Math.max(1,p);
+const N=['','Fraca','Razoável','Boa','Forte'],d=g('sd'),q=g('sq');
+g('sf').className='forca'+(n?' n'+p:'');
+d.className='dica'+(!n?'':(n.length<8?' err':' ok'));
+d.textContent=!n?'De 8 a 32 caracteres. Misture letras, números e símbolos.':(n.length<8?'Faltam '+(8-n.length)+' caracteres (mínimo 8)':N[p]+': '+n.length+' caracteres');
+q.className='dica'+(r?(r===n?' ok':' err'):'');q.textContent=r?(r===n?'✓ As duas são iguais':'As duas não são iguais'):'';
+g('sb').disabled=!(n.length>=8&&r===n)};
+const mostrarSenhas=c=>{document.querySelectorAll('#fs .pw').forEach(i=>{i.type=c?'text':'password'})};
+</script>
+)rawliteral";
+
+// ---- /config → Sistema → Manutenção: escolher o .bin, conferir a marca, enviar e esperar voltar ---
+// A página lê o arquivo no navegador e procura a marca (o começo dela fica aqui só como códigos, para
+// este texto não ser confundido com a marca de verdade). O objeto FW (chip, placa, versão e espaço)
+// é enviado antes, pelo ESP.
+static const char FW_HTML[] PROGMEM = R"rawliteral(<style>
+.arq{border:2px dashed #ffffff33;border-radius:12px;padding:18px 14px;text-align:center;color:#a9c1cf;cursor:pointer;margin:0 0 20px}
+.arq.sob{border-color:#81d4fa;background:#81d4fa14}.arq b{display:block;color:#fff;font-size:1rem;margin-bottom:4px}
+.barra{height:10px;border-radius:5px;background:#ffffff1f;overflow:hidden;margin:10px 0 6px}
+.barra i{display:block;height:100%;width:0;background:#81d4fa;border-radius:5px;transition:width .3s}
+.gira{display:inline-block;width:14px;height:14px;border:2px solid #81d4fa;border-top-color:transparent;border-radius:50%;animation:gira 1s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes gira{to{transform:rotate(360deg)}}.dica{font-size:.76rem;color:#a9c1cf;margin-top:5px}</style>
+<div id="fwi"><div class="arq" id="fwa"><b>⬆️ Escolher o arquivo .bin</b>ou arraste o arquivo para cá</div></div>
+<input type="file" id="fwf" accept=".bin,application/octet-stream" style="display:none">
+<div class="note" id="fwn" style="margin-top:-8px">Na Arduino IDE: <b>Sketch → Exportar binário compilado</b> e use o arquivo
+<b>EstacaoMeteorologica.ino.bin</b>, compilado com a placa certa no EstacaoConfig.h. Os ajustes, a senha, o WiFi e o ID do
+dispositivo continuam.</div>
+<script>
+const fg=id=>document.getElementById(id);
+const PFX=[64,64,69,83,84,65,67,65,79,45,70,87,124];
+const NOMES={comum:'ESP8266 com OLED externo',oled:'NodeMCU com OLED integrado'};
+let arq=null;
+const acha=b=>{const n=PFX.length;for(let i=0;i+n<b.length;i++){if(b[i]!==64||b[i+1]!==64)continue;let k=2;while(k<n&&b[i+k]===PFX[k])k++;
+if(k<n)continue;let s='';for(let j=i+n;j<b.length&&j<i+n+80;j++){if(b[j]===64&&b[j+1]===64)return s;if(b[j]<32||b[j]>126)break;s+=String.fromCharCode(b[j])}}return null};
+const campo=(m,c)=>{const r=m.split('|').find(x=>x.indexOf(c+'=')===0);return r?r.slice(c.length+1):''};
+const cmpV=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++){const d=(x[i]||0)-(y[i]||0);if(d)return d}return 0};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const lin=(k,v)=>'<div class="it"><span class="tx">'+k+'</span><span class="val">'+v+'</span></div>';
+const kb=n=>Math.round(n/1024)+' KB';
+const outro='<button class="btn sec" type="button" onclick="inicio()">Escolher outro arquivo</button>';
+const arqLin=f=>'<div class="it"><span class="ic" style="background:#ffffff1f">📦</span><span class="tx">'+esc(f.name)+'<small>'+kb(f.size)+'</small></span></div>';
+const zona=()=>{const a=fg('fwa');if(!a)return;a.onclick=()=>fg('fwf').click();
+a.ondragover=e=>{e.preventDefault();a.classList.add('sob')};a.ondragleave=()=>a.classList.remove('sob');
+a.ondrop=e=>{e.preventDefault();a.classList.remove('sob');if(e.dataTransfer.files[0])escolhe(e.dataTransfer.files[0])}};
+const inicio=()=>{arq=null;fg('fwi').innerHTML='<div class="arq" id="fwa"><b>⬆️ Escolher o arquivo .bin</b>ou arraste o arquivo para cá</div>';fg('fwn').style.display='';zona()};
+const recusa=(f,t)=>{fg('fwi').innerHTML='<div class="msg err">⛔ '+t+'</div><div class="grp">'+arqLin(f)+'</div>'+outro};
+const escolhe=f=>{fg('fwf').value='';
+if(f.size>FW.max){recusa(f,'<b>O arquivo é maior que o espaço livre</b> ('+kb(f.size)+'; cabe até '+kb(FW.max)+').');return}
+const r=new FileReader();r.onload=()=>{const b=new Uint8Array(r.result);
+if(b[0]!==0xE9){recusa(f,'<b>Não é um firmware do ESP8266.</b> Confira se escolheu o arquivo .bin exportado pela IDE.');return}
+const m=acha(b);
+if(!m){recusa(f,'<b>Não é um firmware da Estação que aceite esta atualização.</b><br>Pode ser outro programa ou uma versão anterior à 3.13.0, que não tem a marca da placa. Essas versões só podem ser gravadas pela USB ou pelo OTA da IDE.');return}
+const c=campo(m,'chip'),p=campo(m,'placa'),v=campo(m,'versao');
+if(c!==FW.c){recusa(f,'<b>Este arquivo é de outro chip</b> ('+esc(c)+'). Este é um '+FW.c.toUpperCase()+'.');return}
+if(p!==FW.p){recusa(f,'<b>Este arquivo é de outra placa.</b><br>Arquivo: '+esc(NOMES[p]||p)+' · '+esc(v)+'<br>Este ESP: '+FW.n+'.<br>Compile de novo com a placa certa no EstacaoConfig.h.');return}
+arq=f;const d=cmpV(v,FW.v);fg('fwn').style.display='none';
+let h='<div class="grp">'+arqLin(f)+lin('Placa','<span class="est c">✓ '+FW.n+'</span>')+
+lin('Versão',FW.v+' → <b>'+esc(v)+'</b>'+(d<0?' <span class="est b">mais antiga</span>':(d===0?' <span class="est t">a mesma</span>':'')))+'</div>';
+if(d<0)h+='<div class="grp"><label class="it"><span class="tx">Voltar para a versão '+esc(v)+'<small>Recursos novos deixam de existir; os ajustes continuam.</small></span><input type="checkbox" class="sw" id="fwc" onchange="fg(\'fwb\').disabled=!this.checked"></label></div>';
+h+='<button class="btn" type="button" id="fwb" onclick="envia()"'+(d<0?' disabled':'')+'>'+(d<0?'Voltar para ':(d===0?'Gravar de novo a ':'Atualizar para '))+esc(v)+'</button>'+outro;
+fg('fwi').innerHTML=h;fg('fwi').dataset.v=v};
+r.onerror=()=>recusa(f,'Não foi possível ler o arquivo.');r.readAsArrayBuffer(f)};
+const falha=t=>{fg('fwi').innerHTML='<div class="msg err">⚠️ <b>A atualização não terminou</b> ('+esc(t)+'). Nada foi trocado: a versão '+FW.v+' continua instalada.</div>'+
+'<button class="btn" type="button" onclick="envia()">Tentar de novo</button>'+outro};
+const espera=v=>{fg('fwi').innerHTML='<div class="grp"><div class="fld"><span class="gira"></span><b>Arquivo conferido. Reiniciando...</b>'+
+'<div class="dica" id="fwe">O ESP instala a '+esc(v)+' ao ligar e volta em uns 20 s. Esta página recarrega sozinha.</div></div></div>';
+const t0=Date.now();const tenta=async()=>{try{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),3000);
+const r=await fetch('/json',{cache:'no-store',signal:ac.signal});clearTimeout(to);if(r.ok){location.href='/config?s=sistema&a=man&r=fw_ok';return}}catch(e){}
+if(Date.now()-t0>90000){fg('fwe').textContent='O ESP não voltou em 90 s. Confira o OLED e recarregue a página.';return}setTimeout(tenta,2000)};
+setTimeout(tenta,6000)};
+const envia=()=>{if(!arq)return;const v=fg('fwi').dataset.v||'';
+fg('fwi').innerHTML='<div class="grp"><div class="fld"><b>Enviando '+esc(v)+'...</b><div class="barra"><i id="fwbar"></i></div><div class="dica" id="fwpt">0%</div></div></div>'+
+'<div class="note" style="margin-top:-8px">Não feche esta página nem desligue o ESP. Se a conexão cair, nada muda: a versão '+FW.v+' continua.</div>';
+fg('fwi').dataset.v=v;
+const x=new XMLHttpRequest(),fd=new FormData();fd.append('bin',arq,arq.name);
+x.open('POST','/atualizar?t='+arq.size+'&v='+encodeURIComponent(v));
+x.upload.onprogress=e=>{if(!e.lengthComputable)return;const p=Math.min(100,Math.round(e.loaded*100/e.total));
+fg('fwbar').style.width=p+'%';fg('fwpt').textContent=p+'% · '+kb(Math.min(e.loaded,arq.size))+' de '+kb(arq.size)};
+x.onload=()=>{let j;try{j=JSON.parse(x.responseText)}catch(e){j={ok:false,erro:x.status===403?'pedido recusado pelo ESP':'resposta inválida, HTTP '+x.status}}
+if(j.ok)espera(j.v||v);else falha(j.erro||'erro desconhecido')};
+x.onerror=()=>falha('a conexão caiu');x.send(fd)};
+fg('fwf').onchange=e=>{if(e.target.files[0])escolhe(e.target.files[0])};
+zona();
 </script>
 )rawliteral";
 
@@ -1511,6 +1677,9 @@ void iniciaServidorWeb() {
   server.on(F("/login"), HTTP_POST, handleLogin);
   server.on(F("/sair"), HTTP_POST, handleSair);
   server.on(F("/sair-todos"), HTTP_POST, handleSairTodos);
+  server.on(F("/senha"), HTTP_POST, handleSenha);
+  server.on(F("/atualizar"), HTTP_POST, handleAtualizarFim, handleAtualizarEnvio);   // o arquivo chega em pedaços
+  server.on(F("/firmware.bin"), HTTP_GET, handleBaixarFirmware);
   // Origin/Referer: requisicaoSegura() (proteção contra CSRF); Cookie: logado() (login da /config)
   server.collectHeaders("Origin", "Referer", "Cookie");   // forma do core 3.x (lista de nomes)
   // Economia na bateria: qualquer acesso à página acorda o ESP e o mantém acordado por ECO_ACORDADO_MS

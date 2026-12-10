@@ -408,7 +408,7 @@ void handleResetWiFi() {
 void handleReiniciar() {
   if (!requisicaoSegura()) return;      // recusa POST vindo de outro site (CSRF)
   if (!exigeLogin()) return;           // precisa estar logado (senha da /config)
-  server.send(200, "text/html", PSTR("<meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"15;url=/config?s=sistema\">"
+  server.send(200, "text/html", PSTR("<meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"15;url=/config?s=sistema&amp;a=man\">"
                                      "<body style=\"font-family:system-ui,sans-serif;background:#07101e;color:#fff;padding:24px\">"
                                      "<p>Reiniciando o ESP... A página volta sozinha em uns 15 s.</p></body>"));
   delay(500);

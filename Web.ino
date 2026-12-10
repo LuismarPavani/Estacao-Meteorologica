@@ -93,6 +93,19 @@ bool hostEhDesteEsp(const String& host) {
  * Pedidos sem Origin e sem Referer (curl, scripts) são aceitos: não vêm de um navegador.
  */
 bool requisicaoSegura() {
+  if (origemOk()) return true;
+  Serial.println(F("POST recusado (veio de outro site): ") + server.uri());
+  server.send(403, "text/html; charset=utf-8",
+              PSTR("<meta charset=\"utf-8\"><p>Pedido recusado: ele não veio da página desta estação. "
+              "Abra a página pelo endereço do ESP e tente de novo.</p>"));
+  return false;
+}
+
+/**
+ * A conferência de requisicaoSegura(), sem responder: true se o pedido veio da própria página do ESP.
+ * Usada também no envio do firmware, que não pode responder no meio do arquivo.
+ */
+bool origemOk() {
   String host = server.hostHeader();
   bool ok = hostEhDesteEsp(semPorta(host));
   if (ok) {
@@ -100,12 +113,6 @@ bool requisicaoSegura() {
     String ref = server.header(F("Referer"));
     if (origem.length() > 0) ok = origem.startsWith("http://") && hostDaUrl(origem).equalsIgnoreCase(host);   // 'null' também é recusado
     else if (ref.length() > 0) ok = ref.startsWith("http://") && hostDaUrl(ref).equalsIgnoreCase(host);
-  }
-  if (!ok) {
-    Serial.println(F("POST recusado (veio de outro site): ") + server.uri());
-    server.send(403, "text/html; charset=utf-8",
-                PSTR("<meta charset=\"utf-8\"><p>Pedido recusado: ele não veio da página desta estação. "
-                "Abra a página pelo endereço do ESP e tente de novo.</p>"));
   }
   return ok;
 }
@@ -119,7 +126,8 @@ void redirecionaConfig(const char* r) {
   static const char BATERIA_COD[] PROGMEM = "|bat|eco|";
   String chave = String('|') + r + '|';
   const __FlashStringHelper* secao = F("clima");   // ok, chave, local, local_vazio, coord, idioma
-  if (String(FPSTR(DISPLAY_COD)).indexOf(chave) >= 0) secao = F("display");
+  if (!strncmp_P(r, PSTR("senha"), 5)) secao = F("sistema&a=seg");   // Sistema → Segurança
+  else if (String(FPSTR(DISPLAY_COD)).indexOf(chave) >= 0) secao = F("display");
   else if (String(FPSTR(PAINEL_COD)).indexOf(chave) >= 0) secao = F("painel");
   else if (String(FPSTR(HORA_COD)).indexOf(chave) >= 0) secao = F("hora");
   else if (String(FPSTR(BATERIA_COD)).indexOf(chave) >= 0) secao = F("bateria");
@@ -184,27 +192,66 @@ int8_t parseCoord(String s, float& out, float minimo, float maximo) {
 }
 
 // ---- SERVIDOR WEB: LOGIN DA /config -------------------------------------------------------
-// A senha (CONFIG_SENHA) é pedida uma vez por navegador. Depois do login, o navegador guarda um
-// cookie com SHA-256(sal + senha) por LOGIN_DIAS dias. O sal é aleatório e fica na EEPROM, então
-// o login sobrevive a reinícios; trocar a senha ou o sal ("Desconectar todos") invalida os cookies.
-// A página principal, /json, /historico e o botão de ligar/apagar a tela continuam sem senha.
+// A senha é pedida uma vez por navegador. Enquanto não for trocada pela página, vale a CONFIG_SENHA
+// do EstacaoConfig.h (como o "admin" de um roteador); depois de trocada (Sistema → Segurança), vale
+// a nova, guardada só como hash com sal. O reset geral apaga a troca e volta à CONFIG_SENHA.
+// Depois do login, o navegador guarda um cookie por LOGIN_DIAS dias: SHA-256(sal da sessão + senha
+// padrão) ou, com a senha trocada, SHA-256(sal da sessão + hash da senha). O sal da sessão fica na
+// EEPROM, então o login sobrevive a reinícios; trocar a senha ou o sal ("Desconectar todos")
+// invalida os cookies. A página principal, /json, /historico e o botão da tela continuam sem senha.
 
-/** true se há senha configurada (CONFIG_SENHA não vazia). */
+/** true se há senha: a trocada pela página ou a CONFIG_SENHA do código (não vazia). */
 bool loginAtivo() {
-  return strlen(CONFIG_SENHA) > 0;
+  return senhaPropria || strlen(CONFIG_SENHA) > 0;
 }
 
-/** Valor do cookie de login: SHA-256(sal + CONFIG_SENHA) em hexadecimal (64 caracteres). */
-String tokenSessao() {
+/** true se a senha ainda não foi trocada pela página (vale a do código, ou não há senha): o menu avisa. */
+bool senhaPadraoEmUso() {
+  return !senhaPropria;
+}
+
+/** SHA-256(sal + texto) em 'out' (32 bytes). */
+void sha256Sal(const uint8_t* sal, size_t nSal, const uint8_t* txt, size_t nTxt, uint8_t* out) {
   br_sha256_context ctx;
-  uint8_t out[32];
   br_sha256_init(&ctx);
-  br_sha256_update(&ctx, sessaoSal, sizeof(sessaoSal));
-  br_sha256_update(&ctx, CONFIG_SENHA, strlen(CONFIG_SENHA));
+  br_sha256_update(&ctx, sal, nSal);
+  br_sha256_update(&ctx, txt, nTxt);
   br_sha256_out(&ctx, out);
+}
+
+/** Valor do cookie de login em hexadecimal (64 caracteres). Sem a senha trocada, é o mesmo das versões antigas. */
+String tokenSessao() {
+  uint8_t out[32];
+  if (senhaPropria) sha256Sal(sessaoSal, sizeof(sessaoSal), senhaHash, sizeof(senhaHash), out);
+  else sha256Sal(sessaoSal, sizeof(sessaoSal), (const uint8_t*)CONFIG_SENHA, strlen(CONFIG_SENHA), out);
   char hex[65];
   for (uint8_t k = 0; k < 32; k++) snprintf(hex + k * 2, 3, "%02x", out[k]);
   return String(hex);
+}
+
+/** true se 's' é a senha em uso (a trocada pela página ou, sem ela, a CONFIG_SENHA). Tempo constante. */
+bool senhaConfere(const String& s) {
+  if (!senhaPropria) return strlen(CONFIG_SENHA) > 0 && comparaSeguro(s, String(CONFIG_SENHA));
+  uint8_t h[32];
+  sha256Sal(senhaSal, sizeof(senhaSal), (const uint8_t*)s.c_str(), s.length(), h);
+  uint8_t dif = 0;
+  for (uint8_t k = 0; k < sizeof(h); k++) dif |= (uint8_t)(h[k] ^ senhaHash[k]);
+  return dif == 0;
+}
+
+/** Grava só a senha trocada na EEPROM (sem mexer nos outros ajustes nem marcá-los como salvos). */
+void gravaSenha() {
+  EEPROM.put(offsetof(Config, senhaOk), (uint8_t)(senhaPropria ? 0xA5 : 0));
+  EEPROM.put(offsetof(Config, senhaSal), senhaSal);
+  EEPROM.put(offsetof(Config, senhaHash), senhaHash);
+  EEPROM.put(offsetof(Config, senhaQuando), senhaQuando);
+  EEPROM.commit();
+}
+
+/** Cabeçalho do cookie de login (vale LOGIN_DIAS dias). Chame antes de responder. */
+void enviaCookieLogin() {
+  server.sendHeader(F("Set-Cookie"), F("ws_sessao=") + tokenSessao() + F("; Max-Age=") + String((unsigned long)LOGIN_DIAS * 86400UL) +
+                                  F("; Path=/; HttpOnly; SameSite=Lax"));
 }
 
 /** Compara dois textos sempre no mesmo tempo (não revela, pela demora, quantos caracteres batem). */
@@ -288,8 +335,10 @@ void paginaLogin() {
        "<label>Senha</label>"
        "<input name=\"senha\" type=\"password\" autocomplete=\"current-password\" autofocus required>"
        "<button type=\"submit\">Entrar</button></form>"
-       "<p class=\"mut\">Este navegador fica conectado por ") + String(LOGIN_DIAS) + F(" dias. "
-       "Esqueceu a senha? Ela é a CONFIG_SENHA do EstacaoConfig.h usado para gravar o firmware.</p>"
+       "<p class=\"mut\">Este navegador fica conectado por ") + String(LOGIN_DIAS) + F(" dias.</p>"
+       "<p class=\"mut\"><b>Esqueceu a senha?</b> Se ela nunca foi trocada, é a CONFIG_SENHA do EstacaoConfig.h usado para "
+       "gravar o firmware. Se foi trocada, o <b>reset geral</b> (segurar o botão de reset geral por 10 s) volta para a senha "
+       "padrão, mas apaga também o WiFi e os ajustes.</p>"
        "</body></html>");
   server.sendHeader(F("Cache-Control"), F("no-store"));
   server.send(200, "text/html; charset=utf-8", h);
@@ -304,7 +353,7 @@ void handleLogin() {
     server.send(303, "text/plain", "");
     return;
   }
-  if (!loginAtivo() || !comparaSeguro(server.arg(F("senha")), String(CONFIG_SENHA))) {
+  if (!loginAtivo() || !senhaConfere(server.arg(F("senha")))) {
     if (loginFalhas < 255) loginFalhas++;
     if (loginFalhas >= 5) loginLiberaEm = ms + 60000UL;
     Serial.println(F("Login da /config: senha incorreta"));
@@ -316,10 +365,52 @@ void handleLogin() {
   loginFalhas = 0;
   logEvento(F("Login na /config (") + server.client().remoteIP().toString() + F(")"));
   if (!sessaoSalOk) geraSalSessao();    // 1º login: sorteia o sal (com o WiFi ligado)
-  server.sendHeader(F("Set-Cookie"), F("ws_sessao=") + tokenSessao() + F("; Max-Age=") + String((unsigned long)LOGIN_DIAS * 86400UL) +
-                                  F("; Path=/; HttpOnly; SameSite=Lax"));
+  enviaCookieLogin();
   server.sendHeader(F("Location"), F("/config"));
   server.send(303, "text/plain", "");
+}
+
+/**
+ * POST /senha (Sistema → Segurança): troca a senha da /config. Pede a senha atual (se houver), a
+ * nova (8 a 32 bytes) e a repetição. Grava só o hash, com um sal novo. Este navegador recebe o
+ * cookie novo; os outros, cujo cookie dependia da senha antiga, precisam entrar de novo. Erros na
+ * senha atual contam como erros de login (5 seguidos = 1 min de espera).
+ */
+void handleSenha() {
+  if (!requisicaoSegura()) return;      // recusa POST vindo de outro site (CSRF)
+  if (!exigeLogin()) return;            // precisa estar logado (senha da /config)
+  String ip = server.client().remoteIP().toString();
+  if (loginAtivo()) {
+    unsigned long ms = millis();
+    if (loginFalhas >= 5 && (long)(ms - loginLiberaEm) < 0) { redirecionaConfig("senha_bloq"); return; }
+    if (!senhaConfere(server.arg(F("atual")))) {
+      if (loginFalhas < 255) loginFalhas++;
+      if (loginFalhas >= 5) loginLiberaEm = ms + 60000UL;
+      logEvento(F("Senha: a atual veio errada (") + ip + F(")"));
+      redirecionaConfig("senha_atual");
+      return;
+    }
+    loginFalhas = 0;
+  }
+  String nova = server.arg(F("nova"));
+  if (nova.length() < 8 || nova.length() > 32) { redirecionaConfig("senha_curta"); return; }
+  if (!nova.equals(server.arg(F("nova2")))) { redirecionaConfig("senha_dif"); return; }
+  if (senhaConfere(nova)) { redirecionaConfig("senha_igual"); return; }
+
+  for (uint8_t k = 0; k < sizeof(senhaSal); k += 4) {   // sal novo (gerador do chip, com o WiFi ligado)
+    uint32_t r = ESP.random();
+    memcpy(senhaSal + k, &r, 4);
+  }
+  sha256Sal(senhaSal, sizeof(senhaSal), (const uint8_t*)nova.c_str(), nova.length(), senhaHash);
+  senhaPropria = true;
+  time_t agora = time(nullptr);
+  senhaQuando = (agora > 100000) ? (int32_t)agora : 0;
+  gravaSenha();
+  if (!sessaoSalOk) geraSalSessao();    // sem login antes (sem senha): sorteia o sal da sessão
+  Serial.println(F("Senha da /config trocada"));
+  logEvento(F("Senha da /config trocada (") + ip + F(")"));
+  enviaCookieLogin();                   // este navegador continua conectado
+  redirecionaConfig("senha_ok");
 }
 
 /** POST /sair: sai da configuração só neste navegador (apaga o cookie). */
