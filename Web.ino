@@ -515,7 +515,11 @@ void paginaHistorico() {
   if (prox < 0) prox = 0;
   j += F("{\"ok\":");
   j += sensorOk ? F("true") : F("false");
+#if SENSOR_AHT
+  j += F(",\"sensor\":\"" SENSOR_NOME "\",\"pino\":\"SDA/SCL do display\"");   // usados na mensagem de erro da página
+#else
   j += F(",\"sensor\":\"" SENSOR_NOME "\",\"pino\":\"") + nomePino(DHTPIN) + F("\"");   // usados na mensagem de erro da página
+#endif
   j += F(",\"proxima\":") + String(prox);
   j += F(",\"intervalo\":") + String(HIST_INTERVAL_MS / 1000UL) + F(",\"temp\":[");
   uint8_t start = (histCount < HIST_SIZE) ? 0 : histHead;

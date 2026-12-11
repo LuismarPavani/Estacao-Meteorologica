@@ -98,9 +98,6 @@ See more at https://thingpulse.com
 #include <Astronomy.h>                  // fase e iluminação da Lua (só precisa da data)
 #include <SunMoonCalc.h>                // nascer/pôr do sol e da Lua e altura do sol (precisa das coordenadas)
 
-// ---- Sensor de temperatura e umidade (Adafruit DHT) -----------------------------------------
-#include <DHT.h>
-
 // ---- Fontes e imagens do projeto (arquivos .h nesta pasta) ----------------------------------
 #include "EstacaoFontes.h"
 #include "EstacaoImagens.h"
@@ -112,23 +109,40 @@ See more at https://thingpulse.com
 // ==========================================================================================
 #include "EstacaoConfig.h"
 
-// Modelo do sensor para a biblioteca (DHTTYPE) e nome nas mensagens (página, Sistema e Serial),
-// a partir do SENSOR_TIPO do EstacaoConfig.h. É um número porque DHT11/DHT22 são constantes de C++,
-// que o #if do pré-processador não enxerga.
-#if SENSOR_TIPO == 11
-  #define DHTTYPE DHT11
-  #define SENSOR_NOME "DHT11"
-#elif SENSOR_TIPO == 12
-  #define DHTTYPE DHT12
-  #define SENSOR_NOME "DHT12"
-#elif SENSOR_TIPO == 21
-  #define DHTTYPE DHT21
-  #define SENSOR_NOME "DHT21"
-#elif SENSOR_TIPO == 22
-  #define DHTTYPE DHT22
-  #define SENSOR_NOME "DHT22"
+// Modelo do sensor e nome nas mensagens (página, Sistema e Serial), a partir do SENSOR_TIPO do
+// EstacaoConfig.h. É um número porque DHT11/DHT22 são constantes de C++, que o #if do pré-processador
+// não enxerga. 10 e 20 = AHT10 e AHT20 (I2C, nos fios do display, sem biblioteca: veja Placa.ino);
+// com eles, a biblioteca DHT nem entra na compilação.
+#if SENSOR_TIPO == 10 || SENSOR_TIPO == 20
+  #define SENSOR_AHT 1
+  #if SENSOR_TIPO == 10
+    #define SENSOR_NOME "AHT10"
+  #else
+    #define SENSOR_NOME "AHT20"
+  #endif
+  #ifndef AHT_ENDERECO
+    #define AHT_ENDERECO 0x38             // 0x38 com o ADDR no GND (padrão); 0x39 com o ADDR no VCC (só o AHT10)
+  #endif
+  #define AHT_I2C_HZ  100000              // o AHT aceita até 400 kHz; o display usa 700 kHz (a velocidade volta depois)
+  #define OLED_I2C_HZ 700000              // padrão da biblioteca do display
 #else
-  #error "SENSOR_TIPO invalido: use 11, 12, 21 ou 22"
+  #define SENSOR_AHT 0
+  #include <DHT.h>                        // Adafruit DHT
+  #if SENSOR_TIPO == 11
+    #define DHTTYPE DHT11
+    #define SENSOR_NOME "DHT11"
+  #elif SENSOR_TIPO == 12
+    #define DHTTYPE DHT12
+    #define SENSOR_NOME "DHT12"
+  #elif SENSOR_TIPO == 21
+    #define DHTTYPE DHT21
+    #define SENSOR_NOME "DHT21"
+  #elif SENSOR_TIPO == 22
+    #define DHTTYPE DHT22
+    #define SENSOR_NOME "DHT22"
+  #else
+    #error "SENSOR_TIPO invalido: use 11, 12, 21 ou 22 (DHT) ou 10 ou 20 (AHT10, AHT20)"
+  #endif
 #endif
 
 // Estado de carga: padrões para um EstacaoConfig.h antigo, sem as linhas CARGA_*
@@ -336,7 +350,9 @@ enum { MSG_TEXTO = 0, MSG_ENVIO_ANDAMENTO = 1, MSG_ENVIO_OK = 2, MSG_ENVIO_FALHA
 // ==========================================================================================
 
 // ---- Objetos: sensor, servidor, display, WiFi e clientes do OpenWeatherMap ----------------
+#if !SENSOR_AHT
 DHT dht(DHTPIN, DHTTYPE);
+#endif
 ESP8266WebServer server(80);
 SSD1306Wire     display(I2C_DISPLAY_ADDRESS, SDA_PIN, SDC_PIN);
 OLEDDisplayUi   ui( &display );
@@ -382,6 +398,11 @@ float localTemp = 0;
 float localHum = 0;
 bool sensorOk = false;                     // true depois da primeira leitura válida
 bool sensorUltimaOk = false;                // true se a última tentativa de leitura deu certo (vai ao painel como sensor_ok)
+#if SENSOR_AHT
+bool ahtAchado = false;                     // respondeu no endereço AHT_ENDERECO
+bool ahtCalibrado = false;                  // bit de calibração ligado (o sensor só mede certo com ele)
+uint8_t ahtFalhas = 0;                      // leituras com erro seguidas (5 = reinicia o sensor)
+#endif
 unsigned long nextSensorRead = 0;
 int16_t histTemp[HIST_SIZE];            // temperatura x10
 uint16_t histHum[HIST_SIZE];            // umidade x10 (1 casa decimal)
@@ -570,6 +591,13 @@ void enviarPeloBotao();
 void varreduraI2C();
 String nomePino(int gpio);
 void leSensor();
+#if SENSOR_AHT
+bool ahtComando(uint8_t a, int b, int c);
+int ahtLeEstado();
+void ahtIniciar();
+bool ahtMedir(float& t, float& h);
+#endif
+String sensorDica();
 void guardaHistorico();
 
 // ---- BATERIA ------------------------------------------------------------------------------
@@ -1253,8 +1281,14 @@ body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,"Segoe UI",Ro
 .bar{height:8px;border-radius:4px;background:rgba(255,255,255,.15);overflow:hidden;margin-top:10px}
 .bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#4fc3f7,#81d4fa);transition:width .6s}
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.ring{--p:0;width:96px;height:96px;border-radius:50%;flex:none;display:grid;place-items:center;background:conic-gradient(#4fc3f7 calc(var(--p)*1%),rgba(255,255,255,.15) 0)}
-.ring span{width:76px;height:76px;border-radius:50%;background:#0d1b30;display:grid;place-items:center;font-weight:500}
+.mtw{display:flex;flex-wrap:wrap;justify-content:space-around;align-items:center;gap:14px}
+.mt{display:flex;align-items:center;gap:10px}.mt svg{flex:none;overflow:visible}
+.mtn{font-size:2.2rem;font-weight:600;line-height:1;letter-spacing:-.02em}.mtn small{font-size:.9rem;font-weight:500;opacity:.7;margin-left:2px}
+.mts{font-size:.8rem;color:#a9c1cf;margin-top:6px;line-height:1.35}.mm{text-align:center}.mm .mtn{font-size:1.9rem;margin-top:-4px}
+.tniv{transform-box:fill-box;transform-origin:50% 100%;transform:scaleY(.06);fill:#8a9bb5;transition:transform .9s cubic-bezier(.3,.9,.3,1),fill .6s}
+.tbul{fill:#8a9bb5;transition:fill .6s}.mval{stroke:#8a9bb5;transition:stroke-dashoffset .9s cubic-bezier(.3,.9,.3,1),stroke .6s}
+.mpon{transform-origin:100px 100px;transform:rotate(-90deg);transition:transform .9s cubic-bezier(.3,.9,.3,1)}
+@media (prefers-reduced-motion:reduce){.tniv,.mval,.mpon{transition:none}}
 .fc{display:flex;justify-content:space-around;text-align:center}
 .fc .e{font-size:2.2rem;margin:4px 0}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 10px}
@@ -1310,10 +1344,10 @@ footer{text-align:center;margin:8px 0 24px}
   <div class="card"><div class="lbl">Lua</div><div class="row"><div><div id="luan">--</div><div class="mut" id="luai"></div></div><div style="font-size:2rem" id="luae"></div></div></div>
 </div>
 
-<div class="card row">
-  <div><div class="lbl">Clima interno</div><div class="big" style="font-size:2.4rem" id="tin">--</div><div class="mut">Temperatura</div></div>
-  <div class="ring" id="ring"><span id="hin">--</span></div>
-</div>
+<div class="card"><div class="lbl">Clima interno</div><div class="mtw">
+<div class="mt" id="mtT"><svg viewBox="0 0 50 120" width="50" height="120" aria-hidden="true"><path d="M12 11a7 7 0 0 1 14 0V93.05a13 13 0 1 1-14 0Z" fill="currentColor" fill-opacity=".1" stroke="currentColor" stroke-opacity=".3" stroke-width="1.5"/><rect class="tniv" x="15.5" y="8" width="7" height="94"/><circle class="tbul" cx="19" cy="104" r="9.5"/><circle cx="15.6" cy="100.5" r="2.6" fill="#fff" fill-opacity=".45"/><path d="M29 88h5M29 72h3M29 56h5M29 40h3M29 24h5M29 8h3" stroke="currentColor" stroke-opacity=".45"/><g font-size="9" fill="currentColor" fill-opacity=".75"><text x="37" y="91">0</text><text x="37" y="59">20</text><text x="37" y="27">40</text></g></svg><div><div class="mtn">--</div><div class="mts">Temperatura</div></div></div>
+<div class="mm" id="mtH"><svg viewBox="-6 -16 212 146" width="176" height="121" aria-hidden="true"><path d="M20 100A80 80 0 0 1 180 100" fill="none" stroke="currentColor" stroke-opacity=".12" stroke-width="18" stroke-linecap="round"/><path class="mval" d="M20 100A80 80 0 0 1 180 100" pathLength="100" fill="none" stroke-width="18" stroke-linecap="round" stroke-dasharray="100" stroke-dashoffset="100"/><g fill="none" stroke-width="4" stroke-linecap="round" stroke-opacity=".6"><path d="M40.1 96.2A60 60 0 0 1 64.7 51.5" stroke="#ffb74d"/><path d="M81.5 42.9A60 60 0 0 1 118.5 42.9" stroke="#66bb6a"/><path d="M135.3 51.5A60 60 0 0 1 159.9 96.2" stroke="#5c6bc0"/></g><g class="mpon"><path d="M97.4 98L100 50L102.6 98Z" fill="currentColor" fill-opacity=".85"/></g><circle cx="100" cy="100" r="6" fill="currentColor" fill-opacity=".85"/><g font-size="11" text-anchor="middle" fill="currentColor" fill-opacity=".75"><text x="20" y="125">0</text><text x="180" y="125">100</text><text x="100" y="-4">50</text></g></svg><div class="mtn">--</div><div class="mts">Umidade</div></div>
+</div></div>
 
 <div class="card" style="margin-top:12px"><div class="lbl">Próximos dias</div><div class="fc" id="fc"></div></div>
 
@@ -1335,6 +1369,17 @@ const hm=t=>t?new Date(t*1000).toLocaleTimeString('pt-BR',{hour:'2-digit',minute
 const dia=t=>new Date(t*1000).toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','').toUpperCase();
 const DIRS=['N','NE','L','SE','S','SO','O','NO'];
 const f=(v,d)=>v==null?'--':Number(v).toFixed(d);
+const mtF1=n=>n.toFixed(1).replace('.',',');
+const mtCorT=t=>t<10?'#64b5f6':(t<18?'#4dd0e1':(t<26?'#81c784':(t<32?'#ffb74d':'#ef5350')));
+const mtCorH=h=>h<30?'#ffb74d':(h<=60?'#66bb6a':(h<=70?'#4fc3f7':'#5c6bc0'));
+const mtOrv=(t,h)=>{const a=17.62,b=243.12,g=Math.log(Math.max(h,1)/100)+a*t/(b+t);return b*g/(a-g)};
+const mtConf=d=>d<10?'Ar seco':(d<16?'Confortável':(d<18?'Levemente úmido':(d<21?'Abafado':(d<24?'Muito abafado':'Opressivo'))));
+const mtTermo=(el,t,ok,sub)=>{const c=ok?mtCorT(t):'#8a9bb5',fr=ok?Math.min(1,(14+Math.max(0,Math.min(50,t))*1.6)/94):.06,n=el.querySelector('.tniv');
+n.style.transform='scaleY('+fr+')';n.style.fill=c;el.querySelector('.tbul').style.fill=c;const v=el.querySelector('.mtn');
+v.innerHTML=ok?mtF1(t)+'<small>°C</small>':'--';v.style.color=c;el.querySelector('.mts').innerHTML=sub};
+const mtMed=(el,h,ok,sub)=>{const c=ok?mtCorH(h):'#8a9bb5',x=ok?Math.max(0,Math.min(100,h)):0,a=el.querySelector('.mval');
+a.style.strokeDashoffset=100-x;a.style.stroke=c;el.querySelector('.mpon').style.transform='rotate('+(x*1.8-90)+'deg)';
+const v=el.querySelector('.mtn');v.innerHTML=ok?Math.round(h)+'<small>%</small>':'--';v.style.color=c;el.querySelector('.mts').textContent=sub};
 
 async function load(){
   try{
@@ -1386,9 +1431,9 @@ async function load(){
     $('vis').textContent=f(e.visib,1)+' km';
     $('nuv').textContent=e.nuvens+'%';$('nuvb').style.width=e.nuvens+'%';
     $('nas').textContent=hm(e.nascer);$('por').textContent=hm(e.por);
-    $('tin').textContent=i.temp==null?'--':f(i.temp,1)+u;
-    $('hin').textContent=i.umid==null?'--':f(i.umid,1)+'%';
-    $('ring').style.setProperty('--p',i.umid==null?0:i.umid);
+    const iok=i.temp!=null&&i.umid!=null,ih=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+    mtTermo($('mtT'),i.temp,iok,iok?(HD&&HD.t.length?'mín '+mtF1(Math.min(...HD.t))+'° · máx '+mtF1(Math.max(...HD.t))+'°<br>':'')+'lida às '+ih:'sensor sem leitura');
+    mtMed($('mtH'),i.umid,iok,iok?mtConf(mtOrv(i.temp,i.umid)):'sensor sem leitura');
     $('fc').innerHTML=d.previsao.filter(p=>p.dia>0).map(p=>'<div><div class="mut">'+dia(p.dia)+'</div><div class="e">'+emo(p.icone)+'</div><div>'+f(p.temp,0)+u+'</div></div>').join('');
     $('foot').textContent='Atualizado às '+new Date().toLocaleTimeString('pt-BR')+'  ·  WiFi '+d.rssi+' dBm ('+d.rssiPct+'%)';
   }catch(x){$('foot').textContent='Sem resposta da estação (atualizando dados?)...'}
@@ -1511,7 +1556,9 @@ void iniciaPinosESensor() {
     if (energiaAtiva) energiaLeAgora();
   }
   delay(50);
-  dht.begin();
+#if !SENSOR_AHT
+  dht.begin();                          // o AHT10/AHT20 é iniciado com o display (mesmos fios), em iniciaDisplayBoot()
+#endif
 }
 
 /** Boot: inicia o display, lista o barramento I2C no Serial e mostra a abertura e 'Conectando ao WiFi'. */
@@ -1522,6 +1569,9 @@ void iniciaDisplayBoot() {
   aplicaDisplay();                      // respeita o estado salvo já na inicialização
 
   varreduraI2C();                       // lista no Serial o que respondeu no barramento (0x3C = display)
+#if SENSOR_AHT
+  ahtIniciar();                         // AHT10/AHT20 nos mesmos fios do display (o Wire já foi iniciado)
+#endif
 
   desenhaAbertura();                    // logo, nome e versão
   if (displayLigado) delay(ABERTURA_MS);   // com a tela apagada não atrasa o boot

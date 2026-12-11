@@ -174,7 +174,14 @@ String linhaViva(uint8_t k) {
       s = linhaInfo("Data e hora", F("⚠️ sem sincronização"));
     }
   } else if (k == 2) {
-    s = linhaInfo("Sensor " SENSOR_NOME, sensorUltimaOk ? String(F("✅ OK")) : F("⚠️ sem leitura válida (confira o dado no pino ") + nomePino(DHTPIN) + F(")"));
+    String ok = F("✅ OK");
+#if SENSOR_AHT
+    char b[32];
+    snprintf_P(b, sizeof(b), PSTR(" · 0x%02X · %s"), AHT_ENDERECO, ahtCalibrado ? "calibrado" : "sem calibração");
+    ok += b;
+#endif
+    if (sensorUltimaOk) s = linhaInfo("Sensor " SENSOR_NOME, ok);
+    else s = linhaInfo("Sensor " SENSOR_NOME, String(F("⚠️ sem leitura válida (")) + sensorDica() + ')');
   } else if (k == 3) {
     uint32_t prog = ESP.getSketchSize(), progLivre = ESP.getFreeSketchSpace(), progTot = prog + progLivre;
     uint8_t p = progTot ? (uint8_t)((uint64_t)prog * 100 / progTot) : 0;

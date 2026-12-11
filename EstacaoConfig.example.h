@@ -85,7 +85,7 @@ static_assert(sizeof(PORTAL_SENHA) - 1 >= 8 && sizeof(PORTAL_SENHA) - 1 <= 63,
   #define DISPLAY_SDA      D2           // GPIO4
   #define DISPLAY_SCL      D1           // GPIO5 (se a tela ficar em branco, troque SDA e SCL)
   #define DHTPIN           14           // GPIO14 = D5 (a biblioteca DHT usa o número do GPIO)
-  #define SENSOR_TIPO      22           // 22 = DHT22 (AM2302); use 11 se for o DHT11 (mais simples); também aceita 12 ou 21
+  #define SENSOR_TIPO      22           // 22 = DHT22 (AM2302); 11 = DHT11; também aceita 12 ou 21. 10 = AHT10 e 20 = AHT20: I2C nos fios do display (DHTPIN fica sem uso)
   #define PIN_BOTAO_TELA   D7           // GPIO13: clique = próxima tela; segurar = apagar o WiFi
   #define PIN_BOTAO_RESET  D6           // GPIO12: botão de reset geral (-1 desativa)
   #define PIN_ENERGIA      D0           // GPIO16: sensor de energia da placa UPS (-1 desativa); com o D0 aqui, o 2º LED do D0 não é usado
@@ -94,13 +94,17 @@ static_assert(sizeof(PORTAL_SENHA) - 1 >= 8 && sizeof(PORTAL_SENHA) - 1 <= 63,
   #define DISPLAY_SDA      D5           // GPIO14
   #define DISPLAY_SCL      D6           // GPIO12 (confirmado na prática; se a tela ficar em branco, troque SDA e SCL)
   #define DHTPIN           4            // GPIO4 = D2
-  #define SENSOR_TIPO      22           // troque para 11 (DHT11) se esse for o sensor ligado
+  #define SENSOR_TIPO      22           // troque para 11 (DHT11) se esse for o sensor ligado; 10 = AHT10 e 20 = AHT20 (I2C nos fios do display)
   #define PIN_BOTAO_TELA   D7           // GPIO13
   #define PIN_BOTAO_RESET  D1           // GPIO5 (o D6 é o SCL do display)
   #define PIN_ENERGIA      D0           // GPIO16: sensor de energia da placa UPS (-1 desativa); com o D0 aqui, o 2º LED do D0 não é usado
 #else
   #error "Nenhuma placa selecionada: descomente PLACA_ESP8266_COMUM ou PLACA_OLED_INTEGRADO."
 #endif
+
+// AHT10/AHT20 (SENSOR_TIPO 10 ou 20): endereço I2C. 0x38 = pino ADDR no GND (padrão); 0x39 = ADDR no VCC (só o AHT10).
+// Use 0x39 se houver outro sensor em 0x38 nos mesmos fios (por exemplo, um AHT20).
+#define AHT_ENDERECO     0x38
 
 // Pinos usados pelo resto do código (vêm da seleção acima; não precisa editar)
 const int SDA_PIN = DISPLAY_SDA;
@@ -114,7 +118,7 @@ const int SDC_PIN = DISPLAY_SCL;
 // ==========================================================================================
 
 // ---- Identificação ------------------------------------------------------------------------
-#define FIRMWARE_VERSAO "3.13.2"           // enviado ao painel no campo "firmware"
+#define FIRMWARE_VERSAO "3.15.1"           // enviado ao painel no campo "firmware"
 #define HOSTNAME "EstacaoMeteorologica-"   // nome na rede e na porta OTA: este prefixo + ID do chip (ex.: EstacaoMeteorologica-a1b2c3). Só letras, números e hífen; até 26 caracteres
 
 // ---- Hora da internet (NTP): até 3 servidores, usados na ordem se um não responder --------

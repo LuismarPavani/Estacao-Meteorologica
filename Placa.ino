@@ -237,14 +237,105 @@ String nomePino(int gpio) {
   }
 }
 
+#if SENSOR_AHT
+// ---- AHT10 / AHT20 (I2C, nos fios do display; sem biblioteca) --------------------------------
+// Comandos do fabricante: 0xBA reinicia, 0xE1 (AHT10) ou 0xBE (AHT20) calibra, 0xAC 0x33 0x00 mede.
+// Estado: bit 7 = ocupado medindo, bit 3 = calibrado. A medida vem em 20 bits de umidade e 20 de
+// temperatura. O barramento fica em 100 kHz só durante a conversa com o sensor.
+
+/** Envia um comando de 1 a 3 bytes. true = o sensor confirmou (ACK). */
+bool ahtComando(uint8_t a, int b, int c) {
+  Wire.beginTransmission(AHT_ENDERECO);
+  Wire.write(a);
+  if (b >= 0) Wire.write((uint8_t)b);
+  if (c >= 0) Wire.write((uint8_t)c);
+  return Wire.endTransmission() == 0;
+}
+
+/** Lê o byte de estado; -1 = sem resposta. */
+int ahtLeEstado() {
+  if (Wire.requestFrom((uint8_t)AHT_ENDERECO, (uint8_t)1) != 1) return -1;
+  return Wire.read();
+}
+
+/** Reinicia e calibra o sensor (tenta o comando do AHT10 e, se não pegar, o do AHT20). */
+void ahtIniciar() {
+  Wire.setClock(AHT_I2C_HZ);
+  ahtAchado = ahtComando(0xBA, -1, -1);
+  delay(25);
+  int st = ahtLeEstado();
+  ahtCalibrado = st >= 0 && (st & 0x08);
+  if (ahtAchado && !ahtCalibrado) {
+    ahtComando(SENSOR_TIPO == 20 ? 0xBE : 0xE1, 0x08, 0x00);
+    delay(20);
+    st = ahtLeEstado();
+    ahtCalibrado = st >= 0 && (st & 0x08);
+  }
+  if (ahtAchado && !ahtCalibrado) {     // alguns módulos vendidos como AHT10 são AHT20, e vice-versa
+    ahtComando(SENSOR_TIPO == 20 ? 0xE1 : 0xBE, 0x08, 0x00);
+    delay(20);
+    st = ahtLeEstado();
+    ahtCalibrado = st >= 0 && (st & 0x08);
+  }
+  Wire.setClock(OLED_I2C_HZ);
+  ahtFalhas = 0;
+  Serial.printf_P(PSTR(SENSOR_NOME " em 0x%02X: %s, %s\n"), AHT_ENDERECO, ahtAchado ? "respondeu" : "NAO respondeu",
+                  ahtCalibrado ? "calibrado" : "SEM calibracao");
+}
+
+/** Mede uma vez (~80 ms). true = leitura boa em t (°C) e h (%). */
+bool ahtMedir(float& t, float& h) {
+  Wire.setClock(AHT_I2C_HZ);
+  bool ok = false;
+  if (ahtComando(0xAC, 0x33, 0x00)) {
+    delay(80);
+    unsigned long t0 = millis();
+    int st = ahtLeEstado();
+    while (st >= 0 && (st & 0x80) && millis() - t0 < 70) { delay(5); st = ahtLeEstado(); }
+    uint8_t d[6];
+    if (st >= 0 && !(st & 0x80) && Wire.requestFrom((uint8_t)AHT_ENDERECO, (uint8_t)6) == 6) {
+      for (uint8_t k = 0; k < 6; k++) d[k] = Wire.read();
+      ahtCalibrado = (d[0] & 0x08) != 0;   // o estado que vem com a medida é o confiável (o lido logo após a calibração pode vir atrasado)
+      uint32_t rh = ((uint32_t)d[1] << 12) | ((uint32_t)d[2] << 4) | (d[3] >> 4);
+      uint32_t rt = ((uint32_t)(d[3] & 0x0F) << 16) | ((uint32_t)d[4] << 8) | d[5];
+      h = rh * 100.0f / 1048576.0f;
+      t = rt * 200.0f / 1048576.0f - 50.0f;
+      ok = (rh || rt) && h <= 100.5f && t >= -40 && t <= 85;
+      if (h > 100) h = 100;
+    }
+  }
+  Wire.setClock(OLED_I2C_HZ);
+  if (ok) ahtFalhas = 0;
+  else if (++ahtFalhas >= 5) ahtIniciar();   // 5 erros seguidos: reinicia e calibra de novo
+  return ok;
+}
+#endif
+
+/** Dica para o sensor sem leitura (página, Sistema e Serial). */
+String sensorDica() {
+#if SENSOR_AHT
+  char b[64];
+  snprintf_P(b, sizeof(b), ahtAchado ? PSTR("confira os fios SDA/SCL (respondeu em 0x%02X)") : PSTR("não respondeu em 0x%02X: confira os fios SDA/SCL e o 3V3"),
+             AHT_ENDERECO);
+  return String(b);
+#else
+  return String(F("confira o dado no pino ")) + nomePino(DHTPIN);
+#endif
+}
+
 /**
- * Lê temperatura e umidade do DHT e ignora leituras inválidas (mantém o último valor bom).
- * Registra se a última tentativa deu certo (sensorUltimaOk). Chamada a cada SENSOR_INTERVAL_MS.
+ * Lê temperatura e umidade do sensor (DHT ou AHT) e ignora leituras inválidas (mantém o último valor
+ * bom). Registra se a última tentativa deu certo (sensorUltimaOk). Chamada a cada SENSOR_INTERVAL_MS.
  */
 void leSensor() {
   static bool sensorFalhaLog = false;   // a falha já foi para o registro de eventos
+#if SENSOR_AHT
+  float t = NAN, h = NAN;
+  if (!ahtMedir(t, h)) { t = NAN; h = NAN; }
+#else
   float t = dht.readTemperature();
   float h = dht.readHumidity();
+#endif
   if (isnan(h) || isnan(t)) {
     Serial.println(F("Falhou a leitura do sensor " SENSOR_NOME "!"));
     // Registro: só a mudança (o sensor é lido a cada 10 s). Logo depois de ligar o DHT ainda pode

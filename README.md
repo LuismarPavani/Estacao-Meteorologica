@@ -4,7 +4,7 @@ Estação meteorológica doméstica com **ESP8266**, display **OLED**, sensor de
 
 ![Plataforma](https://img.shields.io/badge/plataforma-ESP8266-blue)
 ![IDE](https://img.shields.io/badge/IDE-Arduino-00979D)
-![Versão](https://img.shields.io/badge/firmware-3.13.2-success)
+![Versão](https://img.shields.io/badge/firmware-3.15.1-success)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-lightgrey)
 
 > Projeto baseado no exemplo **WeatherStation** da biblioteca [ThingPulse ESP8266 Weather Station](https://github.com/ThingPulse/esp8266-weather-station) (MIT), bastante ampliado.
@@ -156,7 +156,7 @@ Abra `http://IP-DO-ESP/` (o IP aparece na tela 6 do OLED).
 
 **Avisos:** faixa amarela de bateria baixa (≤ 20%), vermelha de bateria crítica (≤ 10%), faixa do estado de carga ("⚡ Carregando", "✅ Bateria carregada" ou "🔋 Na bateria", com a bateria e a placa UPS ativas; os avisos de bateria baixa e crítica têm prioridade) e aviso quando não for possível obter o clima.
 
-**Conteúdo:** clima atual com a mínima e a máxima das próximas 24 h, umidade, pressão, vento (com bússola), visibilidade, nuvens, nascer e pôr do sol, sensação térmica, chuva prevista nas 24 h, Lua (fase, iluminação, nascer e pôr), clima interno (com anel de umidade), previsão dos próximos dias e **histórico interno** com eixos (temperatura à esquerda, umidade à direita), horários e leitura exata do ponto ao passar o mouse ou arrastar o dedo.
+**Conteúdo:** clima atual com a mínima e a máxima das próximas 24 h, umidade, pressão, vento (com bússola), visibilidade, nuvens, nascer e pôr do sol, sensação térmica, chuva prevista nas 24 h, Lua (fase, iluminação, nascer e pôr), clima interno (termômetro animado com a mínima e a máxima do histórico e medidor de meio círculo para a umidade, com o conforto), previsão dos próximos dias e **histórico interno** com eixos (temperatura à esquerda, umidade à direita), horários e leitura exata do ponto ao passar o mouse ou arrastar o dedo.
 
 **Rodapé:** horário da última atualização e dados do WiFi (`WiFi -62 dBm (76%)`).
 
@@ -225,12 +225,33 @@ Os pinos do display, do sensor e dos botões mudam sozinhos. Se a tela ficar em 
 No bloco da sua placa (seção 2 do `EstacaoConfig.h`), troque apenas o número do modelo (a biblioteca é a mesma). Aceita 11, 12, 21 ou 22; outro valor dá erro de compilação:
 
 ```cpp
-#define SENSOR_TIPO      11           // 11 = DHT11, 12 = DHT12, 21 = DHT21, 22 = DHT22 (AM2302)
+#define SENSOR_TIPO      11           // 11 = DHT11, 12 = DHT12, 21 = DHT21, 22 = DHT22 (AM2302); 10 = AHT10, 20 = AHT20 (veja abaixo)
 ```
 
 O modelo é um número, e não `DHT11`/`DHT22`, porque na biblioteca DHT esses nomes são constantes de C++: o `#if` do pré-processador não as enxerga e trataria todos os modelos como iguais (o nome do sensor ficava sempre "DHT11" nas mensagens).
 
 O DHT11 mede em passos inteiros (a casa decimal ficará sempre zero), com precisão menor e só de 0 a 50 °C.
+
+### Sensor AHT10 ou AHT20 (I²C)
+
+O AHT10 e o AHT20 ligam nos **mesmos 2 fios do display** (SDA e SCL), sem biblioteca extra:
+
+| AHT10 / AHT20 | ESP8266 comum | NodeMCU com OLED integrado |
+|---|---|---|
+| VIN | 3V3 | 3V3 |
+| GND | GND | GND |
+| SDA | D2 (SDA do display) | D5 (SDA do display) |
+| SCL | D1 (SCL do display) | D6 (SCL do display) |
+
+No bloco da sua placa, use `SENSOR_TIPO 10` (AHT10) ou `20` (AHT20). O fio do DHT (`DHTPIN`) fica sem uso e a biblioteca DHT nem entra na compilação. O endereço fica em `AHT_ENDERECO`: **0x38** (pino ADDR no GND, padrão) ou **0x39** (ADDR no VCC, só o AHT10), para quando houver outro sensor em 0x38 nos mesmos fios.
+
+| | DHT11 | DHT22 | AHT10 / AHT20 |
+|---|---|---|---|
+| Temperatura | ±2 °C | ±0,5 °C | ±0,3 °C |
+| Umidade | ±5 % | ±2 a 5 % | ±2 % |
+| Ligação | 1 fio com tempo exato (pausa as interrupções) | igual | I²C, informa quando a medida está pronta |
+
+O firmware reinicia e calibra o sensor no boot (comando do AHT10 e, se não pegar, o do AHT20, porque alguns módulos vêm trocados) e de novo depois de 5 leituras com erro seguidas. Em `/config` → Sistema, a linha do sensor mostra o endereço e se ele está calibrado. Para conferir um sensor antes de montar, use o sketch `TesteAHT10` (busca I²C, calibração e leituras no OLED).
 
 ### Botões físicos
 
@@ -869,6 +890,10 @@ EstacaoMeteorologica/
 | **3.13.0** | **Senha trocável** como num roteador: a `CONFIG_SENHA` vira a senha de fábrica (aviso no menu enquanto estiver em uso), a troca fica em Sistema → Segurança (guardada só como hash com sal, fora do backup) e o reset geral volta à padrão (rota `/senha`). **Sistema em 3 abas** (Informações, Segurança, Manutenção). **Atualização do firmware pelo navegador** em Manutenção: o arquivo tem uma **marca** com chip, placa e versão, conferida pela página antes de enviar e pelo ESP antes de trocar (recusa outra placa, outro chip ou arquivo sem marca; pede confirmação para voltar de versão), com barra de progresso, porcentagem no OLED e reinício sozinho (rota `/atualizar`). **Download do firmware instalado** com o MD5 (rota `/firmware.bin`). Nova aba `Atualizacao.ino`. A 3.13.0 precisa ser gravada pela USB ou pelo OTA da IDE |
 | **3.13.1** | Registro: "Firmware baixado" aparece como INFO (saía como AVISO, porque o texto contém "baixa", a palavra usada para bateria baixa) |
 | **3.13.2** | OLED da atualização pelo navegador mostra as duas versões (`3.13.2  >  3.13.3`): a página informa a versão do arquivo, já lida da marca (rota `/atualizar?t=<bytes>&v=<versão>`); a conferência continua sendo a marca, no fim do envio |
+| **3.14.0** | Página principal: o cartão **Clima interno** ganhou um **termômetro** (enche de 0 a 50 °C, com a cor pela faixa de temperatura, a mínima e a máxima do histórico e a hora da leitura) e um **medidor de meio círculo** para a umidade (0 a 100 %, faixas seca, confortável e úmida, ponteiro e o conforto pelo ponto de orvalho), animados a cada atualização, no lugar do número e do anel. Desenhados em SVG pelo navegador (~3 KB na flash, nada de RAM) |
+| **3.14.1** | Acabamento dos mostradores: o termômetro virou uma peça só (o tubo e o bulbo tinham contornos cruzados), com a escala alinhada ao líquido e os números mais legíveis; no medidor de umidade, os números 0, 50 e 100 saíram de baixo do arco, e as faixas e o ponteiro ficaram mais para dentro |
+| **3.15.0** | **Sensor AHT10 ou AHT20** como opção ao DHT (`SENSOR_TIPO 10` ou `20`): I²C nos mesmos fios do display, sem biblioteca, com endereço configurável (`AHT_ENDERECO`, 0x38 ou 0x39), calibração no boot (AHT10 ou AHT20) e reinício sozinho depois de 5 erros seguidos; a linha do sensor em Sistema mostra o endereço e a calibração. Com o AHT, a biblioteca DHT não entra na compilação. Quem usa DHT não muda nada |
+| **3.15.1** | AHT10/AHT20: a calibração mostrada em Sistema passa a vir do estado enviado com cada medida (aparecia "sem calibração" com o sensor lendo normalmente, porque o estado lido logo depois do comando de calibração pode vir atrasado) |
 
 ---
 
